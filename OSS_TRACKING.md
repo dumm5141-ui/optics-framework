@@ -77,3 +77,6 @@ Tracking only; never merge this branch or base contribution PRs on it.
 
 ## 2026-12-04 — cycle 84
 - Cycle 84: upstream #1603 head 0810a9bb4d984592ef2403918ae5709714eb0a74 remains open and mergeable, not merged. Commit check-runs now 15 success, one playwright-sample skipped, none pending or failed; macOS pytest success. No changes to PR or automation.
+
+## 2026-12-04 — cycle 85
+- #1603 remains open, mergeable, head 0810a9b; 15 successful checks and one skipped. No new review comments. Verified default runner artifact capture at exact head: helper/execute.py:1028–1048; common/runner/test_runnner.py:998–1019 and 764–778; common/config_handler.py:234–236. Integration test asserts failure result but not files. Attempted PR description clarification preserving existing content; GitHub returned 403 Resource not accessible by integration. No upstream metadata change or source change. Inventory 23 names unchanged; supabase-py unassigned open issue search returned none. Schedule unchanged.
