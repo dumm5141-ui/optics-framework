@@ -45,6 +45,10 @@ def run_async(coro: Coroutine[Any, Any, Any], timeout: float):
     # When called from FastAPI/async context, using the running loop causes deadlocks because
     # we're blocking synchronously while waiting for a coroutine scheduled on the same loop
     loop = _get_or_create_persistent_loop()
+    # Blocking on a coroutine scheduled onto this very thread would stall the loop.
+    if threading.current_thread() is _loop_thread:
+        coro.close()
+        raise OpticsError(Code.E0102, "Cannot synchronously wait on the background event loop")
     future = asyncio.run_coroutine_threadsafe(coro, loop)
     try:
         return future.result(timeout=timeout)
