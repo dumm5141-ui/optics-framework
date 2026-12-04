@@ -1,0 +1,11 @@
+diff --git a/tests/integration/test_playwright_journey.py b/tests/integration/test_playwright_journey.py
+--- a/tests/integration/test_playwright_journey.py
++++ b/tests/integration/test_playwright_journey.py
+@@ -1015,2 +1015,7 @@
+     page.write_text("<button>Order pending</button>", encoding="utf-8")
+     assert run_project(str(tmp_path), use_printer=False) is False
++    output_dir = tmp_path / "execution_output"
++    screenshots = list(output_dir.glob("*-failure_*.jpg"))
++    sources = list(output_dir.glob("*-failure_*.html"))
++    assert any(path.stat().st_size > 0 for path in screenshots)
++    assert any("Order pending" in path.read_text(encoding="utf-8") for path in sources)
