@@ -55,10 +55,22 @@ def _path() -> Path:
     return Path(optics_home()) / "update.json"
 
 
+def _valid_releases(releases: object) -> dict[str, dict[str, str]]:
+    if not isinstance(releases, dict):
+        return {}
+    return {
+        v: r for v, r in releases.items()
+        if isinstance(v, str) and isinstance(r, dict) and all(isinstance(t, str) for t in r.values())
+    }
+
+
 def _load() -> State:
     try:
         data = json.loads(_path().read_text(encoding="utf-8"))
-        return State(float(data["checked"]), str(data["latest"]), dict(data["releases"]), str(data.get("seen", "")))
+        return State(
+            float(data["checked"]), str(data["latest"]),
+            _valid_releases(data["releases"]), str(data.get("seen", "")),
+        )
     except (OSError, ValueError, KeyError, TypeError):
         return State()
 
@@ -85,7 +97,7 @@ def _headlines(surface: str, cached: dict[str, dict[str, str]]) -> dict[str, dic
         return cached
     if not isinstance(releases, dict):
         return cached
-    return {v: r for v, r in releases.items() if isinstance(r, dict) and all(isinstance(t, str) for t in r.values())}
+    return _valid_releases(releases)
 
 
 def refresh(surface: str) -> State:
