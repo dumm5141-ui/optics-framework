@@ -80,20 +80,35 @@ def test_terminal_assertion_does_not_duplicate_last_check():
 
 
 @pytest.mark.parametrize(
-    "reply,labels",
+    "reply,labels,recorded",
     [
-        (_decision("done", "Receipt"), ["Receipt ready"]),
-        (_decision("done", "A|B"), ["A|B"]),
-        (_decision("done", "${total}"), ["${total}"]),
-        ({"action": "done", "expect_absent": ["Loading"]}, ["Receipt ready"]),
+        (_decision("done", "Receipt"), ["Receipt ready"], []),
+        (_decision("done", "A|B"), ["A|B"], []),
+        ({"action": "done", "expect_absent": ["Loading"]}, ["Receipt ready"], []),
+        *[
+            (_decision("done", label), [label], [])
+            for label in ("${total}", "Receipt ${total}", "${total}", "rule=${total}", "${}", "${unclosed", "${unknown}")
+        ],
+        (_decision("done", "Receipt ready", "${total}"), ["Receipt ready", "${total}"],
+         [("assert_presence", ["Receipt ready", "rule=all"])]),
     ],
 )
-def test_unrepresentable_goal_checks_are_not_silently_saved(reply, labels):
-    result = _run_agent([reply], labels, assert_on_done=True)
+def test_unrepresentable_goal_checks_are_not_silently_saved(reply, labels, recorded):
+    result = _run_agent([reply], labels, assert_on_done=True, elements=lambda: {"total": ["wrong"]})
 
     assert result.status == "done"
-    assert result.successful_steps == []
+    assert result.successful_steps == recorded
     assert "add them manually" in result.message
+
+
+def test_nonterminal_check_keeps_existing_variable_recording():
+    result = _run_agent(
+        [_decision("check", "${total}"), _decision("done", "${total}")],
+        ["${total}"], assert_on_done=False, elements=lambda: {"total": ["wrong"]},
+    )
+
+    assert result.status == "done"
+    assert result.successful_steps == [("assert_presence", ["${total}", "rule=all"])]
 
 
 def test_missing_goal_does_not_add_assertion(fake_time):
