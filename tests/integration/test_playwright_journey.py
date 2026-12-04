@@ -983,3 +983,34 @@ def test_a_journey_answers_dialogs_uploads_files_and_keeps_both_downloads(tmp_pa
     downloads = tmp_path / "execution_output" / "downloads"
     assert (downloads / "draft.csv").read_text() == "a,b\n1,2\n"
     assert (downloads / "draft (1).csv").read_text() == "a,b\n2,3\n"
+
+
+def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path):
+    from optics_framework.common.base_factory import InstanceFallback
+    from optics_framework.common.llm_interface import LLMInterface
+    from optics_framework.helper.live import LiveController, NLRunStatus
+
+    class DoneModel(LLMInterface):
+        def generate(self, prompt, images=None, system=None, response_schema=None, *, temperature=None):
+            return json.dumps({"action": "done", "expect_present": ["Receipt ready"]})
+
+    page = tmp_path / "receipt.html"
+    page.write_text("<button>Receipt ready</button>", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(CONFIG + "nl_agent:\n  assert_on_done: true\n", encoding="utf-8")
+    controller = LiveController(str(tmp_path))
+    controller.session.optics.get_llm = lambda: InstanceFallback([DoneModel()])
+    try:
+        assert controller.run_keyword(f"Launch App {page.as_uri()}").status.value == "PASS"
+        summary = controller.run_natural_language("Check the receipt", on_step=lambda step: None)
+        assert summary.status is NLRunStatus.PASS
+        saved = controller.save("Receipt", "Journey")
+        assert controller.run_keyword("Close And Terminate App").status.value == "PASS"
+    finally:
+        controller.manager.terminate_session(controller.session_id)
+
+    modules = pathlib.Path(saved.modules_path).read_text(encoding="utf-8")
+    assert "Journey,Assert Presence,Receipt ready,rule=all" in modules
+    assert run_project(str(tmp_path), use_printer=False) is True
+
+    page.write_text("<button>Order pending</button>", encoding="utf-8")
+    assert run_project(str(tmp_path), use_printer=False) is False
