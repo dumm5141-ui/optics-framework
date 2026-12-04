@@ -35,3 +35,6 @@ Tracking only; never merge this branch or base contribution PRs on it.
 
 ## 2026-12-04 — continuation
 - Cycles 8–12: checked first 200 open upstream PRs in bulk. #1564 reporter explicitly reserves work until #1563 review; #1523 relies on runner refactor #1048 (verify current base before work); #1573 explicitly follows unmerged trajectory #1570. Small fixes #1321/#1323/#1123/#1140/#1283/#1223/#1246/#1127/#1358/#1290 have corresponding PRs #1322/#1324/#1124/#1141/#1284/#1224/#1247/#1128/#1359/#1293. Exclude duplicates. Python, pytest, pydantic, yaml, httpx, rich, cv2, numpy, pandas installed; GitHub clone still fails DNS. Fork tests.yml verified active earlier. No source changes.
+
+## 2026-12-04 — cycle 26, remaining issue overlap
+- New related PR matches (states not individually verified): #1581→#1584, #1543→#1545, #1343→#1347, #1121→#1122, #1180→#1182, #1145→#1147, #1188→#1193, #1189→#1190, #1129→#1130, #1125→#1126/#1267, #1078→#1079, #1073→#1076, #1069→#1071, #1064→#1091, #1052→#1053/#1194/#1298, #299→#1006, #297→#963. Supabase #38377/#44420/#50319/#50682 verified open; #42095 merged. Historical PRs alone are not exclusion; check current state and feedback before taking up abandoned work. No available candidate implemented. No source patches or contribution PRs.
