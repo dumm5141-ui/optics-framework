@@ -1242,3 +1242,8 @@ def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path):
 
     page.write_text("<button>Order pending</button>", encoding="utf-8")
     assert run_project(str(tmp_path), use_printer=False) is False
+    output_dir = tmp_path / "execution_output"
+    screenshots = list(output_dir.glob("*-failure_*.jpg"))
+    sources = list(output_dir.glob("*-failure_*.html"))
+    assert any(path.stat().st_size > 0 for path in screenshots)
+    assert any("Order pending" in path.read_text(encoding="utf-8") for path in sources)
