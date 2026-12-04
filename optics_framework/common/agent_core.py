@@ -730,7 +730,9 @@ class Recorder:
             safe = [item for item in items if utils.split_locators(item) == [item]]
             if len(safe) != len(items):
                 notes.append("a goal locator contains an unsupported list separator")
-            items = safe
+            items = [item for item in safe if "${" not in item]
+            if len(items) != len(safe):
+                notes.append("a goal locator contains variable syntax that cannot be safely replayed literally")
             if items and utils.split_locators("|".join(items)) != items:
                 notes.append("the goal locators cannot be combined into a safe list")
                 items = []

@@ -1006,7 +1006,7 @@ def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path):
         saved = controller.save("Receipt", "Journey")
         assert controller.run_keyword("Close And Terminate App").status.value == "PASS"
     finally:
-        controller.manager.terminate_session(controller.session_id)
+        controller.teardown()
 
     modules = pathlib.Path(saved.modules_path).read_text(encoding="utf-8")
     assert "Journey,Assert Presence,Receipt ready,rule=all" in modules

@@ -84,6 +84,7 @@ def test_terminal_assertion_does_not_duplicate_last_check():
     [
         (_decision("done", "Receipt"), ["Receipt ready"]),
         (_decision("done", "A|B"), ["A|B"]),
+        (_decision("done", "${total}"), ["${total}"]),
         ({"action": "done", "expect_absent": ["Loading"]}, ["Receipt ready"]),
     ],
 )
