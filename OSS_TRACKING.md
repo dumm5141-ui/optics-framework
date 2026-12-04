@@ -6,7 +6,7 @@ Tracking only; never merge this branch or base contribution PRs on it.
 
 ## Rules
 - Verify upstream contribution and AI policies, instructions, PR template, CI and historical rejected PRs. Disclose AI assistance truthfully; respect assignment and approval rules.
-- Select only open, unassigned maintainer/member-authored issues without active competing PRs or claimed work; check timelines, comments, linked PRs and current code. Recheck before submission.
+- Select open, unassigned issues regardless of author association, without active competing PRs or claimed work; check timelines, comments, linked PRs and current code. Recheck before submission.
 - One active upstream PR per organization. Independently base fixes on current upstream target; no stacked PRs. Minimal cohesive change with regression tests, no unrelated refactoring.
 - Reproduce, run relevant tests and check fork CI without adding secrets. Record exact SHAs, commands, results and limitations. Do not claim unrun checks passed or submit if validation cannot be established.
 - Review diff for scope, compatibility, style, test quality and security. Leave approval/merge to maintainers. Monitor own PR comments and CI and address substantive feedback; do not spam.
@@ -27,3 +27,8 @@ Tracking only; never merge this branch or base contribution PRs on it.
 - Remaining candidates #587 (related open #1411/#844), #612 (#913), #614 (#951), #685 (#944), #686 (#883), #687 (#884), #1422 (#1449), #1427 (#1438), #1436 (#1465), #345 (#1596), #300 (#985/#1094) have overlapping open PRs. #581 needs confirmation of docs repository; no fix selected.
 - #1510: maintainer timeline states that remaining work is stacking checked_in_dry_run decorators and binding defaults; part 1 is already addressed in #1190. Verified #1190 is still open and unmerged, and current main step_params.py (blob 70fb6627c52a3036c47ffa0c5bed8991609ddc44) does not contain that decorator. Do not stack or duplicate; revisit only after #1190 merges and check latest main and competing PRs. Search for checked_in_dry_run surfaced #1190 and #1515 only.
 - No new contribution commits or PRs. Secondary rate limits recurred in previous cycles; space API requests and stop upon 403. Preserve independent PR base and actual CI verification gates.
+
+## 2026-12-04 — revised workflow
+- User removed the maintainer-authorship eligibility restriction; all issue authors may qualify. Repository-specific approval, no duplicate/claimed work, independent PR base, tests and CI gates remain unchanged.
+- The hourly schedule is read-only PR status notification; no repository writes, implementation, CI triggers, reviews or tracking updates from the schedule. Implementation, validation and PR creation are separate interactive work.
+- Expanded screening: #1582/#1585, #1503/#1508, #1479/#1480, #1549/#1550, #1551/#1552, #1564/#1563, #1555/#1556, #1521/#1522, #1416/#1417, #1477/#1478, #1553/#1554, #1420/#1421, #1502/#1507, #1484/#1485 are overlapping. #1495's None handling is already in main b2bd902 (related #1009). #1523 touches the unmerged runner refactor #1048; #1573 is a follow-up to #1570. Avoid stacking. Local git clone still fails DNS.
