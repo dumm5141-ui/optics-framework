@@ -81,6 +81,11 @@ def test_terminal_assertion_is_appended_after_curation():
         ("text_only:Receipt", "text_only:Receipt", "text=text_only:Receipt"),
         ("TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt"),
         ("text_only: text_only:receipt", "text_only: text_only:receipt", "text=text_only: text_only:receipt"),
+        ("text=receipt", "e1", "text=text=receipt"),
+        ("TEXT=Receipt", "e1", "text=TEXT=Receipt"),
+        ("text_only:Receipt", "e1", "text=text_only:Receipt"),
+        ("TEXT_ONLY:Receipt", "e1", "text=TEXT_ONLY:Receipt"),
+        ("Receipt ready", "e1", "Receipt ready"),
     ],
 )
 def test_terminal_assertion_preserves_literal_keyword_syntax(label, goal, recorded):
