@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 6dc8d2ae337d5505519e40458bac4ebb1bd85350
+          ref: 6d291189c3d3e032f6b681f40204d3e83a871efa
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -36,9 +36,9 @@ jobs:
       - name: Verify and stage exact patch without committing
         run: |
           set -euo pipefail
-          patch=../patch-source/drafts/1687-2166912-integrated.patch
+          patch=../patch-source/drafts/1687-2166912-integrated-v2.patch
           test "$(git rev-parse HEAD)" = 2166912a8ad44590379248032075cdf06ec34eeb
-          test "$(git hash-object "$patch")" = e8bed95bd5a193dce1302d9df02cddac4d2cc4fc
+          test "$(git hash-object "$patch")" = df4031effea6006bc588434011cd6da675f858a4
           git apply --check "$patch"
           git apply --index "$patch"
           git diff --cached --check
@@ -76,6 +76,7 @@ jobs:
             tests/units/common/test_interactive_bounds_scaling.py \
             tests/units/common/test_expose_api.py \
             tests/units/common/test_mcp_server.py \
+            tests/units/common/test_test_runner.py \
             tests/units/api/test_action_keyword.py \
             tests/units/api/test_verifier.py \
             tests/units/test_claude_md_anchors.py
