@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 6d291189c3d3e032f6b681f40204d3e83a871efa
+          ref: c5c9e744f16cc8fa924631c20d3727fa258bc9b3
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -36,9 +36,9 @@ jobs:
       - name: Verify and stage exact patch without committing
         run: |
           set -euo pipefail
-          patch=../patch-source/drafts/1687-2166912-integrated-v2.patch
+          patch=../patch-source/drafts/1687-2166912-integrated-v3.patch
           test "$(git rev-parse HEAD)" = 2166912a8ad44590379248032075cdf06ec34eeb
-          test "$(git hash-object "$patch")" = df4031effea6006bc588434011cd6da675f858a4
+          test "$(git hash-object "$patch")" = 42dab1a51f427fd67e25b537dc71744d5aa78763
           git apply --check "$patch"
           git apply --index "$patch"
           git diff --cached --check
@@ -72,6 +72,7 @@ jobs:
           poetry run pytest -c pytest.toml --no-cov -q \
             tests/units/engines/drivers/test_appium_dropped_session.py \
             tests/units/engines/drivers/test_dead_session.py \
+            tests/units/engines/drivers/test_webdriver_http_errors.py \
             tests/units/common/test_bbox_scaling.py \
             tests/units/common/test_interactive_bounds_scaling.py \
             tests/units/common/test_expose_api.py \
