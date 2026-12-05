@@ -1762,3 +1762,106 @@ diff --git a/tests/units/engines/drivers/test_appium_dropped_session.py b/tests/
 +        finally:
 +            driver.terminate()
 +            server.shutdown()
+diff --git a/tests/units/common/test_mcp_server.py b/tests/units/common/test_mcp_server.py
+--- a/tests/units/common/test_mcp_server.py
++++ b/tests/units/common/test_mcp_server.py
+@@ -353,3 +353,27 @@
+     assert body["description"] == "tap did nothing; mail me at [email]"
+     assert body["transport"] == "stdio"
+     assert "Carry on with your task" in reply.content[0].text
++
++
++@pytest.mark.parametrize("wrapped", [False, True], ids=["raw driver error", "wrapped driver error"])
++def test_a_lost_driver_ends_the_mcp_session(desktop, monkeypatch, wrapped):
++    from optics_framework.common.error import Code, OpticsError
++    from tests.units.fakes import SessionGone
++
++    def lost():
++        error = SessionGone("session dropped")
++        if wrapped:
++            raise OpticsError(Code.E0401, cause=error)
++        raise error
++
++    def terminate(session_id):
++        desktop.ended.append(session_id)
++        expose_api.session_manager.sessions.pop(session_id, None)
++
++    monkeypatch.setattr(desktop, "effect", lost)
++    monkeypatch.setattr(expose_api.session_manager, "terminate_session", terminate)
++    reply, = _calls(("tap", {"target": "Add Event"}))
++    assert reply.is_error
++    assert "[E0106]" in _shown(reply)
++    assert (desktop.ended, S1 in mcp_server._STATES) == ([S1], False)
++    assert len(desktop.ran) == 1
+diff --git a/tests/units/common/test_test_runner.py b/tests/units/common/test_test_runner.py
+--- a/tests/units/common/test_test_runner.py
++++ b/tests/units/common/test_test_runner.py
+@@ -191,3 +191,39 @@
+             record("module", "Bogus Step", FAIL, "'Bogus Step' is not a keyword or a module.", "E0402", NOT_A_KEYWORD),
+             record("test_case", "T", FAIL, "'Bogus Step' is not a keyword or a module.", "E0402", {**NOT_A_KEYWORD, **TEST}),
+         ]
++
++
++@pytest.mark.parametrize(("error_kind", "status", "code"), [
++    pytest.param("raw", ERROR, "E0106", id="raw driver loss"),
++    pytest.param("wrapped", ERROR, "E0106", id="wrapped driver loss"),
++    pytest.param("canonical", ERROR, "E0106", id="canonical driver loss"),
++    pytest.param("ordinary", FAIL, "E0401", id="ordinary command refusal"),
++])
++def test_pytest_runner_reports_failure_at_each_level(error_kind, status, code):
++    from types import SimpleNamespace
++
++    from optics_framework.common.runner.test_runnner import PytestRunner
++    from tests.units.fakes import SessionGone
++
++    errors = {
++        "raw": SessionGone("session dropped"),
++        "wrapped": OpticsError(Code.E0401, cause=SessionGone("session dropped")),
++        "canonical": OpticsError(Code.E0106),
++        "ordinary": OpticsError(Code.E0401, message="command refused"),
++    }
++
++    def go_back():
++        raise errors[error_kind]
++
++    session = FakeSession({"T": ["M"]}, {"M": [("Go Back", [])]})
++    session.config_handler = None
++    events = RecordingEvents()
++    manager = SimpleNamespace(subscribers={"record": SimpleNamespace(on_event=events.publish_event)})
++    runner = PytestRunner(session, {"go_back": go_back}, manager)
++
++    with pytest.raises(pytest.fail.Exception, match="session|command refused|driver session"):
++        runner.execute_test_case_sync("T")
++
++    assert [(event.entity_type, event.status, event.code) for event in events.events[-3:]] == [
++        ("keyword", status, code), ("module", status, code), ("test_case", status, code),
++    ]
+diff --git a/tests/units/api/test_action_keyword.py b/tests/units/api/test_action_keyword.py
+--- a/tests/units/api/test_action_keyword.py
++++ b/tests/units/api/test_action_keyword.py
+@@ -72,3 +72,25 @@
+         phone, action = keywords(Node("Terms", (50, 50)))
+         action.swipe_until_element_appears("Terms", "up", "10")
+         assert phone.swipes == []
++
++
++@pytest.mark.parametrize("wrapped", [False, True], ids=["raw driver error", "wrapped driver error"])
++def test_a_session_lost_during_an_action_does_not_try_another_locator(keywords, monkeypatch, wrapped):
++    from tests.units.fakes import PhoneDriver, SessionGone
++
++    phone, action = keywords(Node("Pay", (60, 80)))
++    attempted = []
++
++    def refuse(_self, element, repeat, event_name=None):
++        attempted.append(element)
++        error = SessionGone("session dropped")
++        if wrapped:
++            raise OpticsError(Code.E0401, cause=error)
++        raise error
++
++    monkeypatch.setattr(PhoneDriver, "press_element", refuse)
++    with pytest.raises(OpticsError, match="session") as caught:
++        action.press_element("Pay")
++    assert caught.value.code == Code.E0106
++    assert len(attempted) == 1
++    assert not phone.taps
