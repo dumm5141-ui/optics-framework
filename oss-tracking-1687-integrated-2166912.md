@@ -1,0 +1,17 @@
+# Optics #1687 integrated candidate — 2026-12-05
+
+Upstream: mozarkai/optics-framework issue #1687, still open. Pinned feature base 2166912a8ad44590379248032075cdf06ec34eeb. Fresh competing-open-PR search for issue 1687 returned no matches. The account inventory returned 23 repositories (11 public); the extra public rapidd-assessment was verified not to be a fork. No new contribution fork identified in that inventory.
+
+## Completed integration
+
+Tracking commit 6a132311b94d33e876fefbcb3adfbb738458caf7 saved the consolidated patch. Tracking commit 6dc8d2ae337d5505519e40458bac4ebb1bd85350 repaired the moved _pixel_scale_for_source documentation anchor. Exact draft path drafts/1687-2166912-integrated.patch, blob e8bed95bd5a193dce1302d9df02cddac4d2cc4fc. The three existing drafts were integrated against pinned upstream file contents, with geometry/gesture draft's 26 hunks applied via strict line/context checks. The final patch's 60 hunks (532 additions, 380 removals across 18 files, including geometry relocation) were independently reapplied to fetched base file contents with exact offset/context/count checks. All 122 CLAUDE.md paired symbol anchors targeting changed files passed the source-based tolerance check; no obsolete utils scaling references remained in changed files. This is source-level verification, not a git checkout, AST compile, full repository anchor test, or native regression run. The new Selenium fake-hub pool/REST and ordinary protocol error tests are unexecuted. Additional native pytest/MCP-specific and action fallback coverage may still be needed; inspect the real test outcomes. Production commit is withheld until mandatory checks and native CI succeed. No separate dependent upstream PRs.
+
+## Fork-only native validation
+
+Branch validation/1687-patch-native-2166912, workflow commit 353bab5b65c4aaa8bbfa4d40a9e2f053f627dbb1. Fork draft PR #11 (https://github.com/dumm5141-ui/optics-framework/pull/11), base oss-tracking, confirmed mergeable and no review comments. The only PR change is .github/workflows/validate-1687-patch.yml. Standard ubuntu-latest, read-only permissions, pinned actions and source refs, no additional secrets. Workflow checks patch blob and source SHA, applies and stages patch on an ephemeral checkout (no production commit), runs upstream pre-commit, focused tests and full upstream Linux pytest command. It does not cover separate desktop, Windows/macOS or wheel jobs. The GitHub PR-triggered workflow search for the validation head returned zero runs, and the repo-wide latest Actions listing still ends at the previous #329 runs. The existing tests workflow reports active. No run or success claimed. Do not merge diagnostic PR. Direct clone still DNS-blocked; local native dependencies/pre-commit unavailable.
+
+## Other existing work
+
+PostHog #30537 fork run 47504829453: failed job 145626631651 retried once through the API. Attempt 2 finished with failure, job 145649126745. Actual logs: 11.8 GiB of memory headroom vs 12 GiB required; exit 75. The TypeScript compiler did not start. No guard bypass, paid runner or additional secret. Both Supabase PRs #54672 and #54677 remain open and mergeable, same heads, no new human review request. Optics upstream #1603 remains open/nonmergeable with same head, existing automated review thread unchanged; native validation candidate remains unverified. Full fork-wide screening and all historical validation PR maintenance remain incomplete.
+
+No production commits or upstream submissions, no scheduled implementation or background-work claim.
