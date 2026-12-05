@@ -727,8 +727,8 @@ def _recordable(item: str, snap: Snapshot, *, terminal: bool = False) -> tuple[s
     text = fold(item.removeprefix("text="))
     row = next((r for r in snap.all_rows if r.label and fold(r.label) == text), None)
     if row is not None:
-        if terminal and row.label.lower().startswith("text="):
-            # The label itself starts with the locator prefix; keep the outer prefix for replay.
+        if terminal and row.label.lower().startswith(("text=", utils.TEXT_ONLY_PREFIX)):
+            # Keep reserved text prefixes in the label from becoming replay directives.
             return f"text={row.label}", ""
         return _text_rung(row.label), ""
     return "", f'"{item}" is not the whole text of a row, so it was not recorded'

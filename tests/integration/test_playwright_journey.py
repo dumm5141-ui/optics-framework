@@ -1465,6 +1465,7 @@ async def test_mcp_reads_the_session_logs_without_the_typed_password():
         ("Receipt ready", "Receipt ready", "Receipt ready", "Order pending"),
         ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt", "Order pending"),
         ("text=receipt", "text=text=receipt", "text=text=receipt", "receipt"),
+        ("text_only:Receipt", "text_only:Receipt", "text=text_only:Receipt", "Receipt"),
     ],
 )
 def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, goal, recorded, missing):
