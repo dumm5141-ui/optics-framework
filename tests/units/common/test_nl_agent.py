@@ -69,12 +69,22 @@ def test_terminal_assertion_is_appended_after_curation():
     ]
 
 
-@pytest.mark.parametrize("label", ["store_as=receipt", "store_as = receipt", "store_as="])
-def test_terminal_assertion_preserves_literal_store_as_text(label):
-    result = _run_agent([_decision("done", label, "Order saved")], [label, "Order saved"], assert_on_done=True)
+@pytest.mark.parametrize(
+    "label,goal,recorded",
+    [
+        ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt"),
+        ("store_as = receipt", "store_as = receipt", "elements=store_as = receipt"),
+        ("store_as=", "store_as=", "elements=store_as="),
+        ("text=receipt", "text=text=receipt", "text=text=receipt"),
+        ("TEXT=Receipt", "text=TEXT=Receipt", "text=TEXT=Receipt"),
+        ("text=text=receipt", "text=text=text=receipt", "text=text=text=receipt"),
+    ],
+)
+def test_terminal_assertion_preserves_literal_keyword_syntax(label, goal, recorded):
+    result = _run_agent([_decision("done", goal, "Order saved")], [label, "Order saved"], assert_on_done=True)
 
     assert result.status == "done"
-    assert result.successful_steps == [("assert_presence", [f"elements={label}|Order saved", "rule=all"])]
+    assert result.successful_steps == [("assert_presence", [f"{recorded}|Order saved", "rule=all"])]
 
 
 def test_terminal_assertion_does_not_duplicate_last_check():

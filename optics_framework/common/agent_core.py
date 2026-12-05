@@ -739,7 +739,7 @@ class Recorder:
         A terminal check must round-trip through the existing locator-list grammar. Do not turn
         literal pipes into extra targets or change the grammar for manually authored suites.
         """
-        items, notes = recordable_present(present, snap)
+        items, notes = recordable_present(present, snap, terminal=terminal)
         if absent:
             notes.append("absent checks are not recordable as keywords")
         if terminal:

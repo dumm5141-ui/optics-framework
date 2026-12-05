@@ -699,19 +699,21 @@ def _text_rung(label: str) -> str:
     return label if utils.determine_element_type(label) == "Text" else f"text={label}"
 
 
-def recordable_present(present: Sequence[str], snap: Snapshot) -> tuple[list[str], list[str]]:
+def recordable_present(
+    present: Sequence[str], snap: Snapshot, *, terminal: bool = False,
+) -> tuple[list[str], list[str]]:
     """``present`` items as ``assert_presence`` elements, and notes for the items left out."""
     items: list[str] = []
     notes: list[str] = []
     for item in (raw.strip() for raw in present):
         if item:
-            element, note = _recordable(item, snap)
+            element, note = _recordable(item, snap, terminal=terminal)
             items += [element] if element else []
             notes += [note] if note else []
     return items, notes
 
 
-def _recordable(item: str, snap: Snapshot) -> tuple[str, str]:
+def _recordable(item: str, snap: Snapshot, *, terminal: bool = False) -> tuple[str, str]:
     """One ``present`` item as an element, or the note on why it is left out."""
     if REF_RE.match(item):
         row = snap.row(item)
@@ -725,6 +727,9 @@ def _recordable(item: str, snap: Snapshot) -> tuple[str, str]:
     text = fold(item.removeprefix("text="))
     row = next((r for r in snap.all_rows if r.label and fold(r.label) == text), None)
     if row is not None:
+        if terminal and row.label.lower().startswith("text="):
+            # The label itself starts with the locator prefix; keep the outer prefix for replay.
+            return f"text={row.label}", ""
         return _text_rung(row.label), ""
     return "", f'"{item}" is not the whole text of a row, so it was not recorded'
 

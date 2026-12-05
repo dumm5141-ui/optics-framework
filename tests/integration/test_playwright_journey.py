@@ -1459,15 +1459,22 @@ async def test_mcp_reads_the_session_logs_without_the_typed_password():
     assert {(r["level"], r["message"]) for r in resource} >= {("warning", "cart is almost full"), ("error", "checkout failed")}
     assert all(r["level"] in ("warning", "error") for r in resource)
 
-@pytest.mark.parametrize("label, recorded", [("Receipt ready", "Receipt ready"), ("store_as=receipt", "elements=store_as=receipt")])
-def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, recorded):
+@pytest.mark.parametrize(
+    "label,goal,recorded,missing",
+    [
+        ("Receipt ready", "Receipt ready", "Receipt ready", "Order pending"),
+        ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt", "Order pending"),
+        ("text=receipt", "text=text=receipt", "text=text=receipt", "receipt"),
+    ],
+)
+def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, goal, recorded, missing):
     from optics_framework.common.base_factory import InstanceFallback
     from optics_framework.common.llm_interface import LLMInterface
     from optics_framework.helper.live import LiveController, NLRunStatus
 
     class DoneModel(LLMInterface):
         def generate(self, prompt, images=None, system=None, response_schema=None, *, temperature=None):
-            return json.dumps({"action": "done", "expect_present": [label]})
+            return json.dumps({"action": "done", "expect_present": [goal]})
 
     page = tmp_path / "receipt.html"
     page.write_text(f"<button>{escape(label)}</button>", encoding="utf-8")
@@ -1487,13 +1494,13 @@ def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, reco
     assert f"Journey,Assert Presence,{recorded},rule=all" in modules
     assert run_project(str(tmp_path), use_printer=False) is True
 
-    page.write_text("<button>Order pending</button>", encoding="utf-8")
+    page.write_text(f"<button>{escape(missing)}</button>", encoding="utf-8")
     assert run_project(str(tmp_path), use_printer=False) is False
     output_dir = tmp_path / "execution_output"
     screenshots = list(output_dir.glob("*-failure_*.jpg"))
     sources = list(output_dir.glob("*-failure_*.html"))
     assert any(path.stat().st_size > 0 for path in screenshots)
-    assert any("Order pending" in path.read_text(encoding="utf-8") for path in sources)
+    assert any(f"<button>{escape(missing)}</button>" in path.read_text(encoding="utf-8") for path in sources)
 
 
 def _scroll_page(tmp_path, container):
