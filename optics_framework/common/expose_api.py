@@ -25,8 +25,9 @@ from optics_framework.common.execution import (
     ExecutionEngine,
     ExecutionParams,
 )
-from optics_framework.common.logging_config import internal_logger, reconfigure_logging, redact_secret_values, use_secrets
+from optics_framework.common.logging_config import internal_logger, mask_secrets, reconfigure_logging, redact_secret_values, use_secrets
 from optics_framework.common.http_guard import add_http_guards, current_caller
+from optics_framework.common.server_metrics import add_metrics, observe_keyword
 from optics_framework.common.image_decode import image_size
 from optics_framework.common import fallback
 from optics_framework.common.error import OpticsError, Code, plain
@@ -123,6 +124,7 @@ DATA_URL_PREFIX = "data:"
 BASE64_SEPARATOR = ";base64,"
 
 add_http_guards(app)
+add_metrics(app, lambda: len(session_manager.sessions), VERSION)
 
 
 class AppiumUpdateRequest(BaseModel):
@@ -512,6 +514,10 @@ ENV_AI_SELF_HEAL = "OPTICS_AI_SELF_HEAL"
 ENV_LLM_PROVIDER = "OPTICS_LLM_PROVIDER"
 ENV_LLM_MODEL = "OPTICS_LLM_MODEL"
 DEFAULT_LLM_PROVIDER = "gemini"
+_SELF_HEAL_ENGINE_HINT = (
+    "Check the provider and model settings, install its optional dependency, "
+    "and configure its credentials."
+)
 
 
 def _env_self_heal_defaults() -> Tuple[bool, Optional[str], Optional[str]]:
@@ -665,6 +671,31 @@ async def _end_after(launch: Optional[asyncio.Future], session_id: str) -> None:
     await asyncio.to_thread(session_manager.terminate_session, session_id)
 
 
+def _prepare_self_heal_engine(session: Session) -> None:
+    try:
+        llm = session.optics.get_llm()
+    except OpticsError as e:
+        raise OpticsError(
+            Code.E0603,
+            message=mask_secrets(e.message),
+            hint=_SELF_HEAL_ENGINE_HINT,
+        ) from None
+    except Exception as e:
+        reason = mask_secrets(plain(e))
+        raise OpticsError(
+            Code.E0603,
+            message=f"AI self-heal is enabled, but its LLM engine could not start: {reason}",
+            hint=_SELF_HEAL_ENGINE_HINT,
+        ) from None
+
+    if llm is None or not llm.instances:
+        raise OpticsError(
+            Code.E0603,
+            message="AI self-heal is enabled, but no usable LLM engine is configured.",
+            hint=_SELF_HEAL_ENGINE_HINT,
+        )
+
+
 @app.post(
     "/v1/sessions/start",
     response_model=SessionResponse,
@@ -746,6 +777,11 @@ async def create_session(config: SessionConfig):
                 session_id,
                 _loggable(normalized)
             )
+            if session_config.ai_self_heal:
+                session = session_manager.get_session(session_id)
+                if session is None:
+                    raise HTTPException(status_code=404, detail=SESSION_NOT_FOUND)
+                await asyncio.to_thread(_prepare_self_heal_engine, session)
 
             launch_request = ExecuteRequest(
                 mode=MODE_KEYWORD,
@@ -817,7 +853,7 @@ class _NamedParamsContext(NamedTuple):
     param_is_list: Dict[str, bool]
 
 
-def _keyword_execution_params(session_id: str, keyword: str, param_list: List[str]) -> ExecutionParams:
+def _keyword_execution_params(session_id: str, keyword: str, param_list: List[str | None]) -> ExecutionParams:
     """Build ExecutionParams for a single keyword run."""
     return ExecutionParams(
         session_id=session_id,
@@ -911,16 +947,18 @@ def _build_positional_normalized(
 def _combo_to_positional_named(
     combo: tuple,
     ctx: _NamedParamsContext,
-) -> List[str]:
+) -> List[str | None]:
     """Map one named-param combo to positional args in method order."""
     combo_dict = dict(zip(ctx.provided_param_names, combo))
-    out: List[str] = []
+    out: List[str | None] = []
     for param_name in ctx.all_param_names:
         if param_name in combo_dict:
             out.append(combo_dict[param_name])
         elif param_name in ctx.param_defaults:
             default_val = ctx.param_defaults[param_name]
-            if ctx.param_is_list.get(param_name, False) and isinstance(default_val, list):
+            if default_val is None:
+                out.append(None)
+            elif ctx.param_is_list.get(param_name, False) and isinstance(default_val, list):
                 out.append(json.dumps(default_val))
             else:
                 out.append(default_val if isinstance(default_val, str) else str(default_val))
@@ -1083,9 +1121,10 @@ async def execute_keyword(session_id: str, request: ExecuteRequest):
             raise keyword_not_found(request.keyword, keywords.keyword_map)
         _reject_server_env_read(keyword_slug, request.params)
 
-        result = await _execute_keyword_with_fallback(
-            engine, session_id, request.keyword, request.params, method
-        )
+        with observe_keyword(keyword_slug):
+            result = await _execute_keyword_with_fallback(
+                engine, session_id, request.keyword, request.params, method
+            )
 
         await session.event_queue.put(ExecutionEvent(
             execution_id=execution_id,
@@ -1458,10 +1497,13 @@ def _empty_workspace_data(include_source: bool) -> Dict[str, Any]:
 
 
 async def _capture_source_safe(verifier: Verifier) -> str:
-    """Capture pagesource, returning empty string on failure."""
+    """Capture pagesource, returning a masked string or empty string on failure."""
     try:
         source = await asyncio.to_thread(verifier.capture_pagesource)
-        return source or ""
+        page_source = source.get("page_source") if isinstance(source, dict) else source
+        if not isinstance(page_source, str) or not page_source:
+            return ""
+        return mask_secrets(page_source)
     except Exception as e:
         internal_logger.warning(f"Failed to capture pagesource: {e}")
         return ""
@@ -1477,6 +1519,8 @@ async def _gather_workspace_data(
     Returns a dict with screenshot, elements, and optionally source.
     """
     try:
+        if isinstance(session.elements, ElementData):
+            use_secrets(session.elements.secrets)
         verifier = session.optics.build(Verifier)
 
         # Capture one frame and derive both the returned image and the element bounds

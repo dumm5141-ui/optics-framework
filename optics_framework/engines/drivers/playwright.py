@@ -11,9 +11,11 @@ from typing import Optional, Any
 from urllib.parse import urlsplit
 from playwright.async_api import (
     async_playwright,
+    ConsoleMessage,
     Dialog,
     Download,
     Page,
+    WebError,
     Error as PlaywrightError,
     TimeoutError as PlaywrightTimeoutError,
 )
@@ -22,11 +24,14 @@ from optics_framework.common.driver_interface import DriverInterface
 from optics_framework.common.error import OpticsError, Code, plain
 from optics_framework.common.eventSDK import EventSDK
 from optics_framework.common.logging_config import internal_logger
+from optics_framework.common.popup_screen import BlankScreen, PopupScreen
 from optics_framework.common.async_utils import run_async
+from optics_framework.common.session_logs import LogRecord, SessionLog, log_record
 from optics_framework.common import utils
 from optics_framework.common.utils import SpecialKey
 from optics_framework.engines.drivers import playwright_profiles
 from optics_framework.engines.drivers.electron_app import ElectronApp
+from optics_framework.engines.drivers.playwright_popup import READ_POPUP_DOM, PlaywrightPopupScreen
 
 
 _FIELD_SELECTOR = (
@@ -42,6 +47,7 @@ _ARGUMENTS_RE = re.compile(r"\barguments\b")
 _STRING_LITERAL_RE = re.compile(r"(['\"`])(?:\\.|(?!\1)[^\\])*\1", re.DOTALL)
 _LABEL_CONTROL_JS = "el => { const label = el.closest('label'); return label ? label.control : null; }"
 _TAKES_FILES_JS = "el => [el, el.control].some(f => f instanceof HTMLInputElement && f.type === 'file')"
+_CONSOLE_LEVELS = {"error": "error", "assert": "error", "warning": "warning", "debug": "debug", "trace": "debug"}
 # The only field in the nearest container that holds one; none when that container holds several.
 _NEARBY_FIELD_JS = """(el, selector) => {
     for (let node = el; node; node = node.parentElement) {
@@ -50,6 +56,8 @@ _NEARBY_FIELD_JS = """(el, selector) => {
     }
     return null;
 }"""
+# The mouse moves of a drag between its ends: some browsers fire an HTML5 dragover only on a second move.
+_DRAG_STEPS = 10
 
 
 def _unused_path(target: pathlib.Path) -> pathlib.Path:
@@ -136,6 +144,9 @@ class Playwright(DriverInterface):
         "protocol", "settle_timeout_ms", "storage_state", "user_data_dir", "viewport",
     })
 
+    # Playwright's device profiles by name, read from its driver the first time one is needed before a launch.
+    _DEVICES: dict | None = None
+
     _KEY_ALIASES = {
         "esc": "escape", "return": "enter", "del": "delete", "spacebar": "space",
         "arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down",
@@ -165,6 +176,7 @@ class Playwright(DriverInterface):
         self._dialog_answer: tuple[bool, str | None] = (False, None)
         self._dialog_message: str | None = None
         self._downloads: list[Download] = []
+        self._logs = SessionLog()
 
         internal_logger.info("[Playwright] Driver initialized")
 
@@ -276,6 +288,8 @@ class Playwright(DriverInterface):
             raise OpticsError(Code.E0102, str(e), cause=e)
 
     async def _start_browser(self):
+        # A new browser starts a new log: Launch App after Close And Terminate App reuses this driver.
+        self._logs = SessionLog()
         unknown = sorted(set(self.config.get("capabilities") or {}) - self._CAPABILITIES)
         if unknown:
             internal_logger.warning("[Playwright] Ignoring capabilities it does not use: %s", ", ".join(unknown))
@@ -293,14 +307,17 @@ class Playwright(DriverInterface):
             await self._open_persistent(browser_type)
         else:
             internal_logger.info("[Playwright] Launching browser")
-            self._browser = await browser_type.launch(headless=self._setting("headless", False), **self._launch_options())
-            await self._open_new_context()
+            self._browser = await self._launch_browser(browser_type)
+            await self._open_new_context(unmask_headless=self._headless_chromium())
         self._context.set_default_timeout(self.element_timeout_s() * 1000)
         self._follow_pages()
 
     def _follow_pages(self):
         """Keep ``self.page`` on the tab in front: a tab or popup the page opens, and its opener once it closes."""
         self._context.on("page", self._on_page_opened)
+        # On the context, not each page: a popup logs while it loads, before _on_page_opened runs.
+        self._context.on("console", self._on_console)
+        self._context.on("weberror", self._on_web_error)
         for page in self._context.pages:
             self._watch(page)
 
@@ -315,6 +332,12 @@ class Playwright(DriverInterface):
 
     def _on_download(self, download: Download):
         self._downloads.append(download)
+
+    def _on_console(self, message: ConsoleMessage):
+        self._logs.add([log_record("console", _CONSOLE_LEVELS.get(message.type, "info"), message.text)])
+
+    def _on_web_error(self, web_error: WebError):
+        self._logs.add([log_record("pageerror", "error", web_error.error.stack or web_error.error.message)])
 
     async def _on_dialog(self, dialog: Dialog):
         accept, text = self._dialog_answer
@@ -418,12 +441,40 @@ class Playwright(DriverInterface):
         self._touch = bool(options.get("has_touch"))
         return options
 
-    async def _open_new_context(self):
+    def _headless_chromium(self) -> bool:
+        return bool(self._setting("headless", False)) and self._setting("browser", "chromium") == "chromium"
+
+    async def _launch_browser(self, browser_type):
+        """Launch the browser. Headless Chromium runs as the new headless mode when this install has it: the old
+        headless shell names itself HeadlessChrome in its client hints, which sites read as automation."""
+        headless = self._setting("headless", False)
+        options = self._launch_options()
+        if self._headless_chromium() and "channel" not in options:
+            try:
+                return await browser_type.launch(headless=True, channel="chromium", **options)
+            except PlaywrightError as e:
+                internal_logger.warning("[Playwright] New headless Chromium did not start, so the headless shell runs instead: %s", plain(e))
+        return await browser_type.launch(headless=headless, **options)
+
+    async def _open_new_context(self, unmask_headless: bool = False):
         options = self._context_options()
         if self._setting("storage_state", None):
             options["storage_state"] = self._storage_state()
+        if unmask_headless and "user_agent" not in options:
+            agent = await self._unmasked_user_agent()
+            if agent:
+                options["user_agent"] = agent
         self._context = await self._browser.new_context(**options)
         self.page = await self._context.new_page()
+
+    async def _unmasked_user_agent(self) -> Optional[str]:
+        """The browser's own user agent with "Headless" taken out of its name, or None when it never had it."""
+        probe = await self._browser.new_context()
+        try:
+            agent = await (await probe.new_page()).evaluate("navigator.userAgent")
+        finally:
+            await probe.close()
+        return agent.replace("HeadlessChrome", "Chrome") if "HeadlessChrome" in agent else None
 
     def _storage_state(self) -> dict:
         """The ``storage_state`` setting: a state object, or a file path read from the project folder."""
@@ -585,6 +636,9 @@ class Playwright(DriverInterface):
 
     def dialog_message(self) -> Optional[str]:
         return self._dialog_message
+
+    def read_logs(self, since_last_call: bool = False) -> list[LogRecord]:
+        return self._logs.read(since_last_call)
 
     def upload_files(self, element: Any, paths: list[str]) -> None:
         self.run(self._upload_files_async(element, paths), timeout_s=self._call_budget_s(self.element_timeout_s()))
@@ -941,6 +995,105 @@ class Playwright(DriverInterface):
         return self.page.locator(normalized) if isinstance(normalized, str) else normalized
 
     # =====================================================
+    # LONG PRESS / DRAG
+    # =====================================================
+
+    def long_press(self, target: Any, seconds: float, event_name=None):
+        self._refuse_touch("long press")
+        self.run(
+            self._long_press_async(target, seconds),
+            timeout_s=self._call_budget_s(self.element_timeout_s() + seconds),
+        )
+        if event_name and self.event_sdk:
+            self.event_sdk.capture_event(event_name)
+
+    async def _long_press_async(self, target: Any, seconds: float):
+        # A tab the press opens becomes self.page, and the release must reach the page that took the press.
+        page = self.page
+        if isinstance(target, tuple):
+            await page.mouse.move(*target)
+        else:
+            # hover waits until the element can take the pointer, as a click does, and leaves the mouse on it.
+            await self._as_locator(target).hover(timeout=self.element_timeout_s() * 1000)
+        await page.mouse.down()
+        try:
+            await page.wait_for_timeout(seconds * 1000)
+        finally:
+            if not page.is_closed():
+                await page.mouse.up()
+
+    def drag(self, source: Any, target: Any, event_name=None):
+        self._refuse_touch("drag")
+        self.run(self._drag_async(source, target), timeout_s=self._call_budget_s(self.element_timeout_s()))
+        if event_name and self.event_sdk:
+            self.event_sdk.capture_event(event_name)
+
+    async def _drag_async(self, source: Any, target: Any):
+        if not isinstance(source, tuple) and not isinstance(target, tuple):
+            # drag_to waits until both ends can take the pointer and scrolls each into view.
+            await self._as_locator(source).drag_to(self._as_locator(target), timeout=self.element_timeout_s() * 1000)
+            return
+        # A point is where a screenshot showed it, so nothing may scroll: each end is pressed where it is now.
+        page = self.page
+        start, end = await self._point_in_view(source), await self._point_in_view(target)
+        await page.mouse.move(*start)
+        await page.mouse.down()
+        try:
+            await page.mouse.move(*end, steps=_DRAG_STEPS)
+        finally:
+            if not page.is_closed():
+                await page.mouse.up()
+
+    async def _point_in_view(self, located: Any) -> tuple[float, float]:
+        if isinstance(located, tuple):
+            return located
+        box = await self._as_locator(located).bounding_box(timeout=self.element_timeout_s() * 1000)
+        view = await self._viewport()
+        if box is not None:
+            x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+            if 0 <= x < view["width"] and 0 <= y < view["height"]:
+                return x, y
+        raise OpticsError(Code.E0401, message="The element is outside the page's view, so the drag cannot reach it.")
+
+    def supports(self, capability: str) -> bool:
+        """A touch profile refuses a long press and a drag, so an agent is not offered them there."""
+        if capability in ("long_press", "drag") and self._has_touch():
+            return False
+        return super().supports(capability)
+
+    def _has_touch(self) -> bool:
+        """Whether the page takes touches: the open context's answer, else that of the ``device`` profile it
+        will open with, so a caller that asks before ``launch_app``, as an MCP session does when it lists its
+        keywords, gets the same answer."""
+        if self._context is not None:
+            return self._touch
+        device = self._setting("device", None)
+        return bool(device) and bool(self._device_profiles().get(device, {}).get("has_touch"))
+
+    def _device_profiles(self) -> dict:
+        """Playwright's device profiles, which only its driver holds, read once per process."""
+        if Playwright._DEVICES is None:
+            Playwright._DEVICES = self.run(self._read_device_profiles(), timeout_s=self._launch_budget_s())
+        return Playwright._DEVICES
+
+    @staticmethod
+    async def _read_device_profiles() -> dict:
+        pw = await async_playwright().start()
+        try:
+            return dict(pw.devices)
+        finally:
+            await pw.stop()
+
+    def _refuse_touch(self, gesture: str) -> None:
+        """A phone profile's page reads touches, and Playwright's touch screen only taps."""
+        if self._touch:
+            raise OpticsError(
+                Code.E0105,
+                message=f"Playwright cannot {gesture} on a touch screen: it only sends taps there. "
+                "Use a profile without a touch screen, or a phone through Appium.",
+            )
+
+    # =====================================================
     # SCROLL / SWIPE
     # =====================================================
 
@@ -1053,7 +1206,7 @@ class Playwright(DriverInterface):
         )
 
     def force_terminate_app(self, app_name: str, event_name=None):
-        raise NotImplementedError("force_terminate_app not supported")
+        self._unsupported("force_terminate_app")
 
     def terminate(self):
         self.run(self._terminate_async())
@@ -1087,8 +1240,6 @@ class Playwright(DriverInterface):
     async def _terminate_async(self):
         internal_logger.info("[Playwright] Terminating session")
         await self._cleanup_resources()
-        if self.event_sdk:
-            self.event_sdk.send_all_events()
         internal_logger.info("[Playwright] Session terminated successfully")
 
     def get_driver_session_id(self):
@@ -1139,3 +1290,15 @@ class Playwright(DriverInterface):
                 if "SyntaxError" not in str(e) or "return" not in str(e).lower():
                     raise
         return await self.page.evaluate(_FUNCTION_BODY_JS.format(script), list(args))
+
+    def popup_screen(self, source: str | None) -> PopupScreen:
+        if not source or self.page is None:
+            return BlankScreen()
+        try:
+            dom = self.run(self.page.evaluate(READ_POPUP_DOM, PlaywrightPopupScreen.visibility_marker))
+        except (OpticsError, PlaywrightError, TimeoutError) as error:
+            if self.is_dead_session_error(error):
+                raise
+            internal_logger.debug("Popup guard: Playwright page could not be read: %s", error)
+            return BlankScreen()
+        return PlaywrightPopupScreen(source, *dom) if dom is not None else BlankScreen()

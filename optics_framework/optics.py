@@ -654,6 +654,15 @@ class Optics:
             raise ValueError(INVALID_SETUP)
         return self.app_management.get_window_titles()
 
+    @keyword("Get Logs")
+    def get_logs(
+        self, level: str = "info", since_last_call: bool | str = False, contains: Optional[str] = None, max_lines: str = "100",
+    ) -> list[dict[str, str]]:
+        """Get the app's or browser's log lines as {timestamp, level, source, message}, oldest first, secrets masked."""
+        if not self.app_management:
+            raise ValueError(INVALID_SETUP)
+        return self.app_management.get_logs(level=level, since_last_call=since_last_call, contains=contains, max_lines=max_lines)
+
     @keyword("Switch Window")
     @fallback_params
     def switch_window(
@@ -719,6 +728,33 @@ class Optics:
             aoi_width=aoi_width_str,
             aoi_height=aoi_height_str,
             event_name=event_name,
+        )
+
+    @keyword("Long Press Element")
+    @fallback_params
+    def long_press_element(
+        self,
+        element: fallback_str,
+        duration: fallback_str = "1",
+        index: fallback_str = "0",
+        aoi_x: fallback_str = "0",
+        aoi_y: fallback_str = "0",
+        aoi_width: fallback_str = "100",
+        aoi_height: fallback_str = "100",
+        event_name: Optional[fallback_str] = None,
+    ) -> None:
+        """Press an element and hold it for ``duration`` seconds."""
+        if not self.action_keyword:
+            raise ValueError(INVALID_SETUP)
+        self.action_keyword.long_press_element(
+            element=cast(str, element),
+            duration=cast(str, duration),
+            index=cast(str, index),
+            aoi_x=cast(str, aoi_x),
+            aoi_y=cast(str, aoi_y),
+            aoi_width=cast(str, aoi_width),
+            aoi_height=cast(str, aoi_height),
+            event_name=cast(Optional[str], event_name),
         )
 
     @keyword("Press By Percentage")
@@ -918,6 +954,27 @@ class Optics:
             element=cast(str, element),
             direction=cast(str, direction),
             scroll_length=cast(str, scroll_length),
+            event_name=cast(Optional[str], event_name),
+        )
+
+    @keyword("Drag Element")
+    @fallback_params
+    def drag_element(
+        self,
+        element: fallback_str,
+        target: fallback_str,
+        index: fallback_str = "0",
+        target_index: fallback_str = "0",
+        event_name: Optional[fallback_str] = None,
+    ) -> None:
+        """Drag an element and drop it on a target element."""
+        if not self.action_keyword:
+            raise ValueError(INVALID_SETUP)
+        self.action_keyword.drag_element(
+            element=cast(str, element),
+            target=cast(str, target),
+            index=cast(str, index),
+            target_index=cast(str, target_index),
             event_name=cast(Optional[str], event_name),
         )
 

@@ -44,7 +44,7 @@ DIRECTIONS = ("up", "down", "left", "right")
 # Keywords that pass without proving the goal was reached; a run of them is flailing.
 NON_VERIFYING_KEYWORDS = (
     "press_by_percentage", "press_by_coordinates", "swipe", "swipe_by_percentage", "swipe_from_element",
-    "scroll", "scroll_from_element", "press_keycode", "sleep", "detect_and_press",
+    "scroll", "scroll_from_element", "drag_element", "press_keycode", "sleep", "detect_and_press",
     "scroll_until_element_appears", "swipe_until_element_appears",
     "enter_text_direct", "enter_text_using_keyboard",
 )
@@ -90,6 +90,8 @@ _READ_ONLY_PREFIXES = ("get_", "assert_", "validate_")
 _UNGUARDED_KEYWORDS = frozenset({"press_keycode", "sleep"})
 _TAPPABLE = frozenset({"tap", "long", "toggle", "input"})
 ELEMENT_SLOTS = ("element", "elements")
+# Keywords that act on a second element; elsewhere a param of that name is no element (Run Loop's target is a module).
+SECOND_ELEMENTS = {"drag_element": "target"}
 _TARGETED = frozenset({"tap", "type", "select"})
 _POSITION_RE = re.compile(r"@\s*\d+\s*,\s*\d+(?:\s*,\s*\d+\s*,\s*\d+)?")
 _TIMEOUT_PARAMS = ("timeout", "timeout_str")
@@ -323,6 +325,12 @@ def keyword_line(keyword: str, params: Sequence[str]) -> str:
     return " ".join([keyword, *map(shlex.quote, params)])
 
 
+def element_params(keyword: str) -> tuple[str, ...]:
+    """The params of ``keyword`` that name an element: a ref there becomes its locators and is recorded as ``${name}``."""
+    second = SECOND_ELEMENTS.get(keyword)
+    return (*ELEMENT_SLOTS, second) if second else ELEMENT_SLOTS
+
+
 def element_slot(spec: Sequence[inspect.Parameter]) -> str | None:
     return next((p.name for p in spec if p.name in ELEMENT_SLOTS), None)
 
@@ -449,11 +457,13 @@ def _clamp(timeout: str) -> str:
         return timeout
 
 
-def _expand(params: Mapping[str, Value], refs: RefTable) -> tuple[dict[str, Value], dict[str, tuple[Row, Ladder]]]:
+def _expand(
+    keyword: str, params: Mapping[str, Value], refs: RefTable,
+) -> tuple[dict[str, Value], dict[str, tuple[Row, Ladder]]]:
     out: dict[str, Value] = {}
     targets: dict[str, tuple[Row, Ladder]] = {}
     for name, value in params.items():
-        if name in ELEMENT_SLOTS and isinstance(value, str) and REF_RE.match(value.strip()):
+        if name in element_params(keyword) and isinstance(value, str) and REF_RE.match(value.strip()):
             targets[name] = _target(refs, value, act_only=True)
             out[name] = list(targets[name][1].act)
         else:
@@ -491,7 +501,7 @@ def _check_vars(action: Action, elements: Mapping[str, Any] | None) -> None:
 def _check_var_slots(calls: Sequence[Call]) -> None:
     """Refuse a ``${name}`` anywhere but a locator or the text a text-entry keyword types, so no secret reaches a URL or script."""
     for call in calls:
-        allowed = {*ELEMENT_SLOTS, TYPED_VALUE_PARAMS.get(call.keyword, "")}
+        allowed = {*element_params(call.keyword), TYPED_VALUE_PARAMS.get(call.keyword, "")}
         for name, value in call.params.items():
             items = value if isinstance(value, list) else [value]
             if name not in allowed and any(next(var_refs(str(item)), None) for item in items):
@@ -509,15 +519,13 @@ def _keyword_call(
     element: Value | None = list(found[1].act) if found else action.target.strip() or None
     names = {action.target.strip(), *((found[0].ref, found[0].label) if found else ())} - {""}
     spec = visible_params(fn)
-    params, targets = action.params, {}
-    if isinstance(params, Mapping):
-        # The name is put right first, so a guessed name still gets its ref expanded and its timeout capped.
-        params, targets = _expand(_renamed(params, _free_params(spec, element)), refs)
     try:
-        bound = bind(fn, params, element, drop_first=names)
+        bound = bind(fn, action.params, element, drop_first=names)
     except ValueError as exc:
         listed = ", ".join(p.name if p.default is inspect.Parameter.empty else f"{p.name}?" for p in spec)
         raise _invalid(f"{exc}\nParams: {listed or 'none'}") from exc
+    # Bound first, so a ref or a timeout given by position, or under a guessed name, is expanded or capped by its param.
+    bound, targets = _expand(action.keyword, bound, refs)
     slot = element_slot(spec)
     if found and slot in bound:
         targets[slot] = found
@@ -625,7 +633,7 @@ def prepare(action: Action, refs: RefTable, keywords: Keywords, elements: Mappin
     else:
         calls = _CALLS[verb](action, row, element, refs)
     _check_var_slots(calls)
-    named = next((v for c in calls for n, v in c.params.items() if n in ELEMENT_SLOTS), None)
+    named = next((v for c in calls for n, v in c.params.items() if n in element_params(c.keyword)), None)
     tried: tuple[str, ...] = ()
     if verb != "scroll" and named:
         tried = tuple(named) if isinstance(named, list) else (named,)
@@ -715,15 +723,34 @@ class Recorder:
                     values[name] = self._literal(value)
             self._rows.append((n, call.keyword, runner_params(self.keywords.get(call.keyword), values)))
 
-    def add_check(self, n: int, present: Sequence[str], absent: Sequence[str], snap: Snapshot) -> None:
-        """Record a passed check as ``assert_presence``; what has no keyword form becomes a note."""
+    def add_check(
+        self, n: int, present: Sequence[str], absent: Sequence[str], snap: Snapshot, *, terminal: bool = False,
+    ) -> list[str]:
+        """Record a passed check as ``assert_presence``; return notes for checks that cannot be recorded.
+
+        A terminal check must round-trip through the existing locator-list grammar. Do not turn
+        literal pipes into extra targets or change the grammar for manually authored suites.
+        """
         items, notes = recordable_present(present, snap)
         if absent:
             notes.append("absent checks are not recordable as keywords")
+        if terminal:
+            safe = [item for item in items if utils.split_locators(item) == [item]]
+            if len(safe) != len(items):
+                notes.append("a goal locator contains an unsupported list separator")
+            items = [item for item in safe if "${" not in item]
+            if len(items) != len(safe):
+                notes.append("a goal locator contains variable syntax that cannot be safely replayed literally")
+            if items and utils.split_locators("|".join(items)) != items:
+                notes.append("the goal locators cannot be combined into a safe list")
+                items = []
         self._notes += [(n, note) for note in notes]
         if items:
             values = {"elements": self._literal("|".join(items)), "rule": "all"}
-            self._rows.append((n, "assert_presence", runner_params(self.keywords.get("assert_presence"), values)))
+            row = ("assert_presence", runner_params(self.keywords.get("assert_presence"), values))
+            if not terminal or not self._rows or self._rows[-1][1:] != row:
+                self._rows.append((n, *row))
+        return notes
 
     def keep(self, numbers: Collection[int]) -> None:
         """Keep only the rows of steps ``numbers`` and the elements they still use."""
@@ -874,8 +901,8 @@ class AgentSession:
         self._fresh = len(self.steps)
         return snap
 
-    def expand_refs(self, params: Mapping[str, Value]) -> dict[str, Value]:
-        return _expand(params, self.refs)[0]
+    def expand_refs(self, keyword: str, params: Mapping[str, Value]) -> dict[str, Value]:
+        return _expand(keyword, params, self.refs)[0]
 
     def repeats(self, key: tuple[str, str, str] | None) -> int:
         """How many earlier steps made the same attempt and left the screen unchanged."""

@@ -8,6 +8,7 @@ from typing import Any, NoReturn, Optional
 
 from optics_framework.common.error import Code, OpticsError
 from optics_framework.common.popup_screen import BlankScreen, PopupScreen
+from optics_framework.common.session_logs import LogRecord
 
 
 @functools.cache
@@ -322,6 +323,14 @@ class DriverInterface(ABC):
         """Show the pointer at ``point``, as fractions of the screen's width and height, without pressing; ``None`` moves it off the screen."""
         self._unsupported("point_at")
 
+    def long_press(self, target: Any, seconds: float, event_name: Optional[str] = None) -> None:
+        """Press ``target``, a located element or an ``(x, y)`` point, and hold it for ``seconds`` before releasing."""
+        self._unsupported("long_press")
+
+    def drag(self, source: Any, target: Any, event_name: Optional[str] = None) -> None:
+        """Press ``source``, move to ``target`` while pressed and release there; each is a located element or an ``(x, y)`` point."""
+        self._unsupported("drag")
+
     def window_titles(self) -> list[str]:
         """The titles of the app's windows, or a browser's tabs, the one the session acts on first."""
         self._unsupported("window_titles")
@@ -383,3 +392,7 @@ class DriverInterface(ABC):
     def popup_screen(self, source: Optional[str]) -> PopupScreen:
         """The popup guard's view of ``source``, this driver's page source or None when it could not be read. A driver that can read popups overrides this."""
         return BlankScreen()
+
+    def read_logs(self, since_last_call: bool = False) -> list[LogRecord]:
+        """The app's or browser's log lines this session has seen, oldest first; with ``since_last_call``, only those after the last such read."""
+        self._unsupported("read_logs")
