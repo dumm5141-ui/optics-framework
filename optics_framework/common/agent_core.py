@@ -755,7 +755,10 @@ class Recorder:
         self._notes += [(n, note) for note in notes]
         if items:
             values = {"elements": self._literal("|".join(items)), "rule": "all"}
-            row = ("assert_presence", runner_params(self.keywords.get("assert_presence"), values))
+            tokens = runner_params(self.keywords.get("assert_presence"), values)
+            if terminal and utils.STORE_AS_PATTERN.match(tokens[0]):
+                tokens[0] = f"elements={tokens[0]}"
+            row = ("assert_presence", tokens)
             if not terminal or not self._rows or self._rows[-1][1:] != row:
                 self._rows.append((n, *row))
         return notes

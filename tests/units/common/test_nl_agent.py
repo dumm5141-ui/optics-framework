@@ -69,6 +69,14 @@ def test_terminal_assertion_is_appended_after_curation():
     ]
 
 
+@pytest.mark.parametrize("label", ["store_as=receipt", "store_as = receipt", "store_as="])
+def test_terminal_assertion_preserves_literal_store_as_text(label):
+    result = _run_agent([_decision("done", label, "Order saved")], [label, "Order saved"], assert_on_done=True)
+
+    assert result.status == "done"
+    assert result.successful_steps == [("assert_presence", [f"elements={label}|Order saved", "rule=all"])]
+
+
 def test_terminal_assertion_does_not_duplicate_last_check():
     result = _run_agent(
         [_decision("check", "Receipt ready"), _decision("done", "Receipt ready")],

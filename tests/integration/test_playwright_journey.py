@@ -1459,17 +1459,18 @@ async def test_mcp_reads_the_session_logs_without_the_typed_password():
     assert {(r["level"], r["message"]) for r in resource} >= {("warning", "cart is almost full"), ("error", "checkout failed")}
     assert all(r["level"] in ("warning", "error") for r in resource)
 
-def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path):
+@pytest.mark.parametrize("label, recorded", [("Receipt ready", "Receipt ready"), ("store_as=receipt", "elements=store_as=receipt")])
+def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, recorded):
     from optics_framework.common.base_factory import InstanceFallback
     from optics_framework.common.llm_interface import LLMInterface
     from optics_framework.helper.live import LiveController, NLRunStatus
 
     class DoneModel(LLMInterface):
         def generate(self, prompt, images=None, system=None, response_schema=None, *, temperature=None):
-            return json.dumps({"action": "done", "expect_present": ["Receipt ready"]})
+            return json.dumps({"action": "done", "expect_present": [label]})
 
     page = tmp_path / "receipt.html"
-    page.write_text("<button>Receipt ready</button>", encoding="utf-8")
+    page.write_text(f"<button>{escape(label)}</button>", encoding="utf-8")
     (tmp_path / "config.yaml").write_text(CONFIG + "nl_agent:\n  assert_on_done: true\n", encoding="utf-8")
     controller = LiveController(str(tmp_path))
     controller.session.optics.get_llm = lambda: InstanceFallback([DoneModel()])
@@ -1483,7 +1484,7 @@ def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path):
         controller.teardown()
 
     modules = pathlib.Path(saved.modules_path).read_text(encoding="utf-8")
-    assert "Journey,Assert Presence,Receipt ready,rule=all" in modules
+    assert f"Journey,Assert Presence,{recorded},rule=all" in modules
     assert run_project(str(tmp_path), use_printer=False) is True
 
     page.write_text("<button>Order pending</button>", encoding="utf-8")
