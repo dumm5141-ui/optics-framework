@@ -1,0 +1,105 @@
+diff --git a/optics_framework/optics.py b/optics_framework/optics.py
+--- a/optics_framework/optics.py
++++ b/optics_framework/optics.py
+@@ -316,6 +316,11 @@
+             execution_output_path_param,
+         )
+         config_obj = config_from({k: v for k, v in config_data.items() if v is not None})
++        leased = [name for name, entry in config_obj.devices.items() if entry.lease is not None]
++        if leased:
++            raise OpticsError(
++                Code.E0503, message=f"Leased entries ({', '.join(leased)}) must be selected with optics execute --on."
++            )
+         self.config_handler = ConfigHandler(config_obj)
+         self.config = config_obj
+         self._initialize_session_and_keywords()
+@@ -437,6 +442,8 @@
+                 f"Configuration file not found: {config_file_path}"
+             ) from exc
+         except Exception as e:
++            if isinstance(e, OpticsError) and e.code == Code.E0503:
++                raise
+             raise ValueError(
+                 f"Failed to read configuration file {config_file_path}: {e}"
+             ) from e
+diff --git a/tests/units/test_sdk_lease.py b/tests/units/test_sdk_lease.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/test_sdk_lease.py
+@@ -0,0 +1,76 @@
++"""SDK and Robot Setup keywords must refuse unsupported leased devices."""
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from optics_framework import optics as sdk
++from optics_framework.common.error import Code, OpticsError
++
++
++@pytest.mark.parametrize("from_file", [False, True])
++@pytest.mark.parametrize("leases", [
++    {"phone": object()},
++    {"ordinary": None, "phone": object()},
++    {"first": object(), "second": object()},
++])
++def test_setup_refuses_leases_before_replacing_existing_session(monkeypatch, tmp_path, from_file, leases):
++    obj = sdk.Optics()
++    old_config, old_handler = object(), object()
++    obj.config, obj.config_handler = old_config, old_handler
++    obj.session_id = "existing"
++    config = SimpleNamespace(devices={name: SimpleNamespace(lease=lease) for name, lease in leases.items()})
++    handler = Mock()
++    initialize = Mock()
++    monkeypatch.setattr(sdk, "config_from", lambda _: config)
++    monkeypatch.setattr(sdk, "ConfigHandler", handler)
++    monkeypatch.setattr(obj, "_extract_config_data", lambda *_: {})
++    monkeypatch.setattr(obj, "_initialize_session_and_keywords", initialize)
++    monkeypatch.setattr(obj, "_parse_config_string", lambda _: {})
++    path = tmp_path / "config.yaml"
++    path.write_text("{}", encoding="utf-8")
++    names = ", ".join(name for name, lease in leases.items() if lease is not None)
++    with pytest.raises(OpticsError) as error:
++        if from_file:
++            obj.setup_from_file(str(path))
++        else:
++            obj.setup({})
++    assert error.value.code == Code.E0503
++    assert error.value.message == f"Leased entries ({names}) must be selected with optics execute --on."
++    assert (obj.config, obj.config_handler, obj.session_id) == (old_config, old_handler, "existing")
++    handler.assert_not_called()
++    initialize.assert_not_called()
++
++
++@pytest.mark.parametrize("names", [[], ["phone"], ["first", "second"]])
++def test_setup_keeps_non_leased_behavior(monkeypatch, names):
++    obj = sdk.Optics()
++    config = SimpleNamespace(devices={name: SimpleNamespace(lease=None) for name in names})
++    handler = Mock()
++    initialize = Mock()
++    monkeypatch.setattr(sdk, "config_from", lambda _: config)
++    monkeypatch.setattr(sdk, "ConfigHandler", handler)
++    monkeypatch.setattr(obj, "_extract_config_data", lambda *_: {})
++    monkeypatch.setattr(obj, "_initialize_session_and_keywords", initialize)
++    obj.setup({})
++    assert obj.config is config
++    assert obj.config_handler is handler.return_value
++    handler.assert_called_once_with(config)
++    initialize.assert_called_once_with()
++
++
++def test_setup_from_file_preserves_unrelated_error_wrapper(monkeypatch, tmp_path):
++    obj = sdk.Optics()
++    failure = OpticsError(Code.E0501, message="invalid config")
++    monkeypatch.setattr(obj, "setup", Mock(side_effect=failure))
++    monkeypatch.setattr(obj, "_parse_config_string", lambda _: {})
++    path = tmp_path / "config.yaml"
++    path.write_text("{}", encoding="utf-8")
++    with pytest.raises(ValueError, match="Failed to read configuration file") as error:
++        obj.setup_from_file(str(path))
++    assert error.value.__cause__ is failure
++
++
++def test_setup_from_file_preserves_missing_file_error(tmp_path):
++    with pytest.raises(FileNotFoundError, match="Configuration file not found"):
++        sdk.Optics().setup_from_file(str(tmp_path / "missing.yaml"))
