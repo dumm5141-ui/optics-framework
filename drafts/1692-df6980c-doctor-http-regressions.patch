@@ -1,0 +1,80 @@
+diff --git a/tests/units/helpers/test_doctor_lease_http.py b/tests/units/helpers/test_doctor_lease_http.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/helpers/test_doctor_lease_http.py
+@@ -0,0 +1,75 @@
++"""Doctor lease preflight against a local HTTP provider, without leasing devices."""
++import base64
++import json
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from threading import Thread
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from optics_framework.helper import doctor
++
++
++@pytest.fixture
++def provider_http():
++    state = SimpleNamespace(status=200, body=[{"os": "android", "device": "Pixel 8", "os_version": "14"}], requests=[])
++
++    class Handler(BaseHTTPRequestHandler):
++        def do_GET(self):
++            state.requests.append((self.command, self.path, self.headers.get("Authorization")))
++            body = json.dumps(state.body).encode()
++            self.send_response(state.status)
++            self.send_header("Content-Type", "application/json")
++            self.send_header("Content-Length", str(len(body)))
++            self.end_headers()
++            self.wfile.write(body)
++
++        do_POST = do_DELETE = do_GET
++
++        def log_message(self, *args):
++            pass
++
++    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
++        state.url = f"http://127.0.0.1:{server.server_port}"
++        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
++        thread.start()
++        try:
++            yield state
++        finally:
++            server.shutdown()
++            thread.join(timeout=5)
++
++
++@pytest.mark.parametrize("status, selector, credentials, provider, expected, calls", [
++    (200, "Pixel 8", True, "browserstack", None, 1),
++    (401, "Pixel 8", True, "browserstack", "E0102", 1),
++    (403, "Pixel 8", True, "browserstack", "E0102", 1),
++    (200, "Galaxy", True, "browserstack", "E0108", 1),
++    (200, "Pixel 8", False, "browserstack", "E0102", 0),
++    (200, "Pixel 8", True, "doctor_test_unknown_provider", "E0503", 0),
++    (503, "Pixel 8", True, "browserstack", None, 1),
++], ids=["match", "unauthorized", "forbidden", "unmatched", "missing-credentials", "unknown-provider", "advisory"])
++def test_doctor_preflight_uses_real_provider(monkeypatch, provider_http, status, selector, credentials, provider, expected, calls):
++    provider_http.status = status
++    options = {"deviceName": selector}
++    if credentials:
++        options.update(userName="test-user", accessKey="test-key")
++    driver = SimpleNamespace(url=provider_http.url, capabilities={"platformName": "Android", "bstack:options": options})
++    entry = SimpleNamespace(lease=SimpleNamespace(provider=provider, api=provider_http.url), leased_driver=lambda: driver)
++    config = SimpleNamespace(devices={"phone": entry}, for_device=Mock(return_value=Mock(model_dump=Mock(return_value={}))))
++    monkeypatch.setattr(doctor, "_load_project_yaml", lambda _: ({"devices": config.devices}, None))
++    monkeypatch.setattr(doctor, "is_devices_block", lambda _: True)
++    monkeypatch.setattr(doctor, "config_from", lambda _: config)
++    monkeypatch.setattr(doctor, "_stack_rows", lambda *_: [doctor.Check("config: driver", "ok", "ready")])
++
++    rows = {row.name: row for row in doctor.validate_project("project")}
++    if expected is None:
++        assert rows["config: project"].status == "ok"
++        assert "phone: lease" not in rows
++    else:
++        assert rows["phone: lease"].status == "fail"
++        assert rows["phone: lease"].detail.startswith(expected + ":")
++        assert "config: project" not in rows
++    token = base64.b64encode(b"test-user:test-key").decode()
++    assert provider_http.requests == [("GET", "/devices.json", "Basic " + token)] * calls
