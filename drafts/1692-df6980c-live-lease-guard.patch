@@ -1,0 +1,75 @@
+diff --git a/optics_framework/helper/live.py b/optics_framework/helper/live.py
+--- a/optics_framework/helper/live.py
++++ b/optics_framework/helper/live.py
+@@ -315,6 +315,11 @@
+                 "(android=appium, browser=playwright)."
+             ),
+         )
++    leased = [name for name, entry in config.devices.items() if entry.lease is not None]
++    if leased:
++        raise OpticsError(
++            Code.E0503, message=f"Leased entries ({', '.join(leased)}) must be selected with optics execute --on."
++        )
+     for device in config.devices:
+         _check_stack(config.for_device(device), f"Device {device}: ")
+     if not config.devices:
+diff --git a/tests/units/helpers/test_live_lease.py b/tests/units/helpers/test_live_lease.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/helpers/test_live_lease.py
+@@ -0,0 +1,55 @@
++"""Live sessions must not bypass the leased-device admission path."""
++from types import SimpleNamespace
++from unittest.mock import Mock, call
++
++import pytest
++
++from optics_framework.common.error import Code, OpticsError
++from optics_framework.helper import live
++
++
++@pytest.mark.parametrize("leases", [
++    {"phone": object()},
++    {"ordinary": None, "phone": object()},
++    {"first": object(), "second": object()},
++])
++def test_live_refuses_leases_before_stack_setup(monkeypatch, tmp_path, leases):
++    config = SimpleNamespace(devices={name: SimpleNamespace(lease=lease) for name, lease in leases.items()},
++                             for_device=Mock(), popup_rules=[])
++    check = Mock()
++    merge = Mock()
++    monkeypatch.setattr(live, "_load_partial_config", lambda _: config)
++    monkeypatch.setattr(live, "_check_stack", check)
++    monkeypatch.setattr(live, "merge_project_popup_rules", merge)
++    names = ", ".join(name for name, lease in leases.items() if lease is not None)
++    with pytest.raises(OpticsError) as error:
++        live._compose_config(str(tmp_path))
++    assert error.value.code == Code.E0503
++    assert error.value.message == f"Leased entries ({names}) must be selected with optics execute --on."
++    config.for_device.assert_not_called()
++    check.assert_not_called()
++    merge.assert_not_called()
++
++
++@pytest.mark.parametrize("names", [[], ["phone"], ["first", "second"]])
++def test_live_preserves_non_leased_stack_validation(monkeypatch, tmp_path, names):
++    entries = {name: SimpleNamespace(lease=None) for name in names}
++    config = SimpleNamespace(devices=entries, for_device=Mock(side_effect=entries.__getitem__), popup_rules=[])
++    check = Mock()
++    merged = [object()]
++    merge = Mock(return_value=merged)
++    monkeypatch.setattr(live, "_load_partial_config", lambda _: config)
++    monkeypatch.setattr(live, "_check_stack", check)
++    monkeypatch.setattr(live, "merge_project_popup_rules", merge)
++    assert live._compose_config(str(tmp_path)) is config
++    assert check.call_args_list == ([call(entries[name], f"Device {name}: ") for name in names]
++                                    if names else [call(config, "")])
++    merge.assert_called_once_with([], str(tmp_path))
++    assert config.popup_rules is merged
++
++
++def test_live_preserves_missing_config_error(monkeypatch, tmp_path):
++    monkeypatch.setattr(live, "_load_partial_config", lambda _: None)
++    with pytest.raises(OpticsError) as error:
++        live._compose_config(str(tmp_path))
++    assert error.value.code == Code.E0501
