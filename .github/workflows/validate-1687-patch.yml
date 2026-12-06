@@ -242,7 +242,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 062c85fc159fcbc24bb98decc230b7f7e356b6d8
+          ref: 034502a593001a535cca7df4db64cdd1df74e4ff
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -261,6 +261,11 @@ jobs:
           test "$(git hash-object "$patch")" = 6797bae730ddb83a56025d7d941eadf39839e609
           git apply --check "$patch"
           git apply --index "$patch"
+          tests=../patch-source/drafts/1692-df6980c-doctor-boundary-cli-tests.patch
+          test "$(git hash-object "$tests")" = f7eb4ea4656704666bf989b04b1c2d90a0d172f9
+          git apply --check --index "$tests"
+          git apply --index "$tests"
+          test "$(git hash-object tests/units/helpers/test_doctor_lease.py)" = c1d8390b9eb59ca5e427dd64f2c854a1952f218e
           git diff --cached --check
           git diff --cached --stat
       - name: Set up Python
