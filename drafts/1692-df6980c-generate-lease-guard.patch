@@ -1,0 +1,78 @@
+diff --git a/optics_framework/helper/generate.py b/optics_framework/helper/generate.py
+--- a/optics_framework/helper/generate.py
++++ b/optics_framework/helper/generate.py
+@@ -805,6 +805,9 @@
+     invalid = [name for name, entry in devices.items() if not isinstance(entry, dict) or not entry.get("driver_sources")]
+     if invalid:
+         return [f"devices.{name} in config.yaml must be a mapping with driver_sources." for name in invalid]
++    leased = [name for name, entry in devices.items() if entry.get("lease") is not None]
++    if leased:
++        return [f"Leased entries ({', '.join(leased)}) must be selected with optics execute --on."]
+     return device_problems(test_cases, devices)
+ 
+ 
+diff --git a/tests/units/helpers/test_generate_lease.py b/tests/units/helpers/test_generate_lease.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/helpers/test_generate_lease.py
+@@ -0,0 +1,60 @@
++"""Generation must refuse leases until generated SDK runs support provider admission."""
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from optics_framework.helper import generate
++from optics_framework.helper.generate import _device_problems
++
++
++@pytest.mark.parametrize("lease", [{"provider": "browserstack"}, {}, "$LEASE", False])
++def test_generate_refuses_non_null_lease(lease):
++    devices = {"phone": {"driver_sources": [{"appium": {"enabled": True}}], "lease": lease}}
++    problems = _device_problems({}, {"devices": devices})
++    assert problems == ["Leased entries (phone) must be selected with optics execute --on."]
++
++
++def test_generate_names_all_leased_devices_even_if_unused():
++    driver = [{"appium": {"enabled": True}}]
++    devices = {"first": {"driver_sources": driver, "lease": {}},
++               "ordinary": {"driver_sources": driver},
++               "second": {"driver_sources": driver, "lease": {"provider": "browserstack"}}}
++    assert _device_problems({}, {"devices": devices}) == [
++        "Leased entries (first, second) must be selected with optics execute --on."
++    ]
++
++
++@pytest.mark.parametrize("entry", [{}, {"lease": None}])
++def test_generate_accepts_non_leased_devices(entry):
++    device = {"driver_sources": [{"appium": {"enabled": True}}], **entry}
++    cases = {"test": [SimpleNamespace(device="phone")]}
++    assert _device_problems(cases, {"devices": {"phone": device}}) == []
++
++
++def test_generate_preserves_existing_device_validation():
++    assert _device_problems({}, {"devices": {"$from": "$DEVICES"}})[0].startswith(
++        "config.yaml takes its devices from"
++    )
++    assert _device_problems({}, {"devices": {
++        "phone": {"driver_sources": []}, "tablet": {"driver_sources": [{}]}
++    }}) == ["devices.phone in config.yaml must be a mapping with driver_sources."]
++    assert _device_problems({}, {}) == []
++
++
++@pytest.mark.parametrize("framework", ["pytest", "robot"])
++def test_generate_refuses_before_creating_output(monkeypatch, tmp_path, framework):
++    config = {"devices": {"phone": {"driver_sources": [{"appium": {"enabled": True}}],
++                                    "lease": {"provider": "browserstack"}}}}
++    monkeypatch.setattr(generate, "find_all_files", lambda _: {
++        name: [name] for name in ("config", "test_cases", "modules", "elements")
++    })
++    monkeypatch.setattr(generate, "read_mixed_data", lambda *_: {})
++    monkeypatch.setattr(generate, "load_project_yaml", lambda _: config)
++    make_dirs = Mock(return_value=tmp_path / "generated")
++    monkeypatch.setattr(generate.safe_fs, "make_dirs", make_dirs)
++    # No provider calls or generated test file writes may happen before refusal.
++    with pytest.raises(ValueError, match=r"Leased entries \(phone\) must be selected with optics execute --on"):
++        generate.generate_test_file(str(tmp_path), framework=framework)
++    make_dirs.assert_not_called()
++    assert not (tmp_path / "generated").exists()
