@@ -242,7 +242,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: ee51c048a9e51c90961eb5c1f52be56e5a624b99
+          ref: 1a71c4a198c792476bc3efb94a6c074dba595036
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -271,6 +271,11 @@ jobs:
           git apply --check --index "$http_tests"
           git apply --index "$http_tests"
           test "$(git hash-object tests/units/helpers/test_doctor_lease_http.py)" = 9fa5245fbd50da5c8c33e5b2b001a5d45481dcf4
+          yaml_tests=../patch-source/drafts/1692-df6980c-doctor-yaml-regressions.patch
+          test "$(git hash-object "$yaml_tests")" = 1dc8a3e964e1c8ad56b4448b3fc1081aa9b08e1d
+          git apply --check --index "$yaml_tests"
+          git apply --index "$yaml_tests"
+          test "$(git hash-object tests/units/helpers/test_doctor_lease_http.py)" = 9a8c09a5f9f05c293bdc64602b75cec1e1cc9a94
           git diff --cached --check
           git diff --cached --stat
       - name: Set up Python
