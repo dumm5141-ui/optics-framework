@@ -21,11 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 3b03adf29506e326236750227f8592bdb1cf2951
+          ref: 3ce34c04bb51c6f00e47fb301df67585adca8ee4
           persist-credentials: false
       - name: Verify pinned candidate
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "3b03adf29506e326236750227f8592bdb1cf2951"
+        run: test "$(git rev-parse HEAD)" = "3ce34c04bb51c6f00e47fb301df67585adca8ee4"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -69,7 +69,7 @@ jobs:
       - name: Check out exact candidate with full history
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 3b03adf29506e326236750227f8592bdb1cf2951
+          ref: 3ce34c04bb51c6f00e47fb301df67585adca8ee4
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -79,16 +79,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "3b03adf29506e326236750227f8592bdb1cf2951"
-          git merge-base --is-ancestor 41fab5224ff3bce8c0b0736a9e1ccfdf373a17dc HEAD
+          test "$(git rev-parse HEAD)" = "3ce34c04bb51c6f00e47fb301df67585adca8ee4"
+          git merge-base --is-ancestor 0d0abd11f91c694e8642e5950646c849e6bf7d2c HEAD
           eval "$(python3 scripts/lock_pins.py)"
           pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
       - name: Run upstream pre-commit hooks on candidate diff
         shell: bash
         env:
-          SONAR_LINT_BASE: 41fab5224ff3bce8c0b0736a9e1ccfdf373a17dc
+          SONAR_LINT_BASE: 0d0abd11f91c694e8642e5950646c849e6bf7d2c
         run: |
           set -euo pipefail
-          git diff --name-only -z --diff-filter=ACMRT 41fab5224ff3bce8c0b0736a9e1ccfdf373a17dc HEAD > "$RUNNER_TEMP/changed-files"
+          git diff --name-only -z --diff-filter=ACMRT 0d0abd11f91c694e8642e5950646c849e6bf7d2c HEAD > "$RUNNER_TEMP/changed-files"
           test -s "$RUNNER_TEMP/changed-files"
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
