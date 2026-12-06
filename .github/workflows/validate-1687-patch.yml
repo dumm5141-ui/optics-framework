@@ -165,7 +165,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: c2b74a172dc437589c1351f65d49c47e6e0551e8
+          ref: 330231497e824d67949e652b8308331fe67f3ca1
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -186,8 +186,10 @@ jobs:
           test "$(git hash-object "$generate")" = c150d72581588e8d9e1dce5edb09e72fa9095d50
           test "$(git hash-object "$live")" = b8a1c50dd58934faf5a32b132d34d61cfbd80e25
           test "$(git hash-object "$sdk")" = 8098f68ca4e095ba0cd455b145afb86ddacc3635
-          git apply --check "$generate" "$live" "$sdk"
-          git apply --index "$generate" "$live" "$sdk"
+          docs=../patch-source/drafts/1692-df6980c-lease-guards-doc-anchors.patch
+          test "$(git hash-object "$docs")" = e81db26521839b31c4b42e6f501a0d559219fd27
+          git apply --check "$generate" "$live" "$sdk" "$docs"
+          git apply --index "$generate" "$live" "$sdk" "$docs"
           git diff --cached --check
           git diff --cached --stat
       - name: Set up Python
@@ -220,6 +222,7 @@ jobs:
             tests/units/helpers/test_generate_lease.py \
             tests/units/helpers/test_live_lease.py \
             tests/units/test_sdk_lease.py \
+            tests/units/test_claude_md_anchors.py \
             tests/integration/test_devices_generate.py \
             tests/integration/test_devices_live.py \
             tests/integration/test_devices_sdk.py
