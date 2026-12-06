@@ -242,7 +242,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 034502a593001a535cca7df4db64cdd1df74e4ff
+          ref: ee51c048a9e51c90961eb5c1f52be56e5a624b99
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -266,6 +266,11 @@ jobs:
           git apply --check --index "$tests"
           git apply --index "$tests"
           test "$(git hash-object tests/units/helpers/test_doctor_lease.py)" = c1d8390b9eb59ca5e427dd64f2c854a1952f218e
+          http_tests=../patch-source/drafts/1692-df6980c-doctor-http-regressions.patch
+          test "$(git hash-object "$http_tests")" = fec5ab9cee943440c1af88a8cbaf4d064e75a5da
+          git apply --check --index "$http_tests"
+          git apply --index "$http_tests"
+          test "$(git hash-object tests/units/helpers/test_doctor_lease_http.py)" = 9fa5245fbd50da5c8c33e5b2b001a5d45481dcf4
           git diff --cached --check
           git diff --cached --stat
       - name: Set up Python
@@ -296,6 +301,7 @@ jobs:
         run: |
           poetry run pytest -c pytest.toml --no-cov -q \
             tests/units/helpers/test_doctor_lease.py \
+            tests/units/helpers/test_doctor_lease_http.py \
             tests/units/helpers/test_doctor.py \
             tests/units/test_claude_md_anchors.py
       - name: Run upstream pytest command
