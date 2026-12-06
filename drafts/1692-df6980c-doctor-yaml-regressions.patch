@@ -1,0 +1,57 @@
+diff --git a/tests/units/helpers/test_doctor_lease_http.py b/tests/units/helpers/test_doctor_lease_http.py
+index 9fa5245..9a8c09a 100644
+--- a/tests/units/helpers/test_doctor_lease_http.py
++++ b/tests/units/helpers/test_doctor_lease_http.py
+@@ -7,6 +7,7 @@ from types import SimpleNamespace
+ from unittest.mock import Mock
+ 
+ import pytest
++import yaml
+ 
+ from optics_framework.helper import doctor
+ 
+@@ -73,3 +74,44 @@ def test_doctor_preflight_uses_real_provider(monkeypatch, provider_http, status,
+         assert "config: project" not in rows
+     token = base64.b64encode(b"test-user:test-key").decode()
+     assert provider_http.requests == [("GET", "/devices.json", "Basic " + token)] * calls
++
++
++@pytest.mark.parametrize("provider, status, count, api_override, expected_row, expected_code, calls", [
++    ("browserstack", 200, 1, None, "config: project", None, 1),
++    ("browserstack", 403, 1, None, "phone: lease", "E0102", 1),
++    ("doctor_test_unknown_provider", 200, 1, None, "phone: lease", "E0503", 0),
++    ("browserstack", 200, 0, None, "config: file", None, 0),
++    ("browserstack", 200, 1, "file:///tmp/invalid", "config: file", None, 0),
++], ids=["valid", "denied", "unknown", "invalid-count", "invalid-url"])
++def test_doctor_reads_lease_from_config_file(tmp_path, provider_http, provider, status, count, api_override,
++                                            expected_row, expected_code, calls):
++    provider_http.status = status
++    config = {
++        "elements_sources": [{"appium_find_element": {"enabled": True}}],
++        "devices": {"phone": {
++            "driver_sources": [{"appium": {
++                "enabled": True, "url": provider_http.url,
++                "capabilities": {
++                    "platformName": "Android", "deviceName": "Pixel 8",
++                    "appPackage": "com.example.app", "appActivity": ".Main",
++                    "bstack:options": {"userName": "test-user", "accessKey": "test-key", "deviceName": "Pixel 8"},
++                },
++            }}],
++            "lease": {"provider": provider, "count": count, "api": api_override or provider_http.url},
++        }},
++    }
++    config_path = tmp_path / "config.yaml"
++    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
++    original = config_path.read_bytes()
++
++    rows = {row.name: row for row in doctor.validate_project(str(tmp_path))}
++
++    assert rows[expected_row].status == ("ok" if expected_row == "config: project" else "fail")
++    if expected_code is not None:
++        assert rows[expected_row].detail.startswith(expected_code + ":")
++    if expected_row != "config: project":
++        assert "config: project" not in rows
++    token = base64.b64encode(b"test-user:test-key").decode()
++    assert provider_http.requests == [("GET", "/devices.json", "Basic " + token)] * calls
++    assert config_path.read_bytes() == original
++    assert sorted(path.name for path in tmp_path.iterdir()) == ["config.yaml"]
