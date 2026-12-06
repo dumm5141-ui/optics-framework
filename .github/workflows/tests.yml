@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - '.github/workflows/validate-329-pinned-pytest.yml'
+      - '.github/workflows/tests.yml'
 permissions:
   contents: read
 jobs:
