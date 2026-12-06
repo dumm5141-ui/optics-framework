@@ -1,4 +1,4 @@
-name: Optics pinned pytest validation (fork only)
+name: Optics reconciled patch validation (fork only)
 on:
   pull_request:
     branches: [main]
@@ -8,24 +8,48 @@ permissions:
   contents: read
 jobs:
   pytest:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/329-main-trigger-41fab52'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-    permissions:
-      contents: read
+    defaults:
+      run:
+        working-directory: candidate
     env:
-      OPTICS_TEST_PLAYWRIGHT_ENGINES: ${{ matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request' && 'chromium,firefox,webkit' || 'chromium' }}
+      OPTICS_TEST_PLAYWRIGHT_ENGINES: chromium
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Retrieve pinned patch source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 3ce34c04bb51c6f00e47fb301df67585adca8ee4
+          ref: 83e8b14ad304e403e783d0bd96024673fc3ce013
+          path: patch-source
           persist-credentials: false
-      - name: Verify pinned candidate
+      - name: Retrieve pinned upstream base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          path: candidate
+          persist-credentials: false
+      - name: Apply and verify exact staged candidate
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "3ce34c04bb51c6f00e47fb301df67585adca8ee4"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          test "$(git -C ../patch-source rev-parse HEAD)" = 83e8b14ad304e403e783d0bd96024673fc3ce013
+          patch="$RUNNER_TEMP/329-reconciled.patch"
+          git -C ../patch-source show HEAD:drafts/329-c1d6737-reconciled-assertion.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 9c488a545ce8acf7af8d69d09bf778e64ab4258f
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
+          git config core.autocrlf false
+          git checkout-index --all --force
+          git diff --exit-code
+          git diff --cached --check
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -42,16 +66,13 @@ jobs:
         id: playwright
         shell: bash
         run: echo "version=$(poetry run python -c 'from importlib.metadata import version; print(version("playwright"))')" >> "$GITHUB_OUTPUT"
-      # Only main's cache is visible to every pull request, and main installs every engine, so one key serves both.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.os == 'Linux' && '~/.cache/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/AppData/Local/ms-playwright' }}
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install Playwright browsers
         shell: bash
-        run: |
-          IFS=, read -ra engines <<< "$OPTICS_TEST_PLAYWRIGHT_ENGINES"
-          poetry run playwright install --with-deps "${engines[@]}"
+        run: poetry run playwright install --with-deps "$OPTICS_TEST_PLAYWRIGHT_ENGINES"
       - name: Run tests
         run: poetry run pytest -c pytest.toml --no-cov -q --junitxml=validation-results.xml
       - name: Preserve test results
@@ -59,36 +80,64 @@ jobs:
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
         with:
           name: pytest-${{ matrix.os }}
-          path: validation-results.xml
+          path: candidate/validation-results.xml
           if-no-files-found: ignore
           retention-days: 7
   pre-commit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/329-main-trigger-41fab52'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: candidate
     steps:
-      - name: Check out exact candidate with full history
+      - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 3ce34c04bb51c6f00e47fb301df67585adca8ee4
-          fetch-depth: 0
+          ref: 83e8b14ad304e403e783d0bd96024673fc3ce013
+          path: patch-source
           persist-credentials: false
+      - name: Retrieve pinned upstream base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Apply and verify exact staged candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          test "$(git -C ../patch-source rev-parse HEAD)" = 83e8b14ad304e403e783d0bd96024673fc3ce013
+          patch="$RUNNER_TEMP/329-reconciled.patch"
+          git -C ../patch-source show HEAD:drafts/329-c1d6737-reconciled-assertion.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 9c488a545ce8acf7af8d69d09bf778e64ab4258f
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
+          git config core.autocrlf false
+          git checkout-index --all --force
+          git diff --exit-code
+          git diff --cached --check
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Verify candidate and install locked pre-commit
+      - name: Install locked pre-commit
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "3ce34c04bb51c6f00e47fb301df67585adca8ee4"
-          git merge-base --is-ancestor 0d0abd11f91c694e8642e5950646c849e6bf7d2c HEAD
           eval "$(python3 scripts/lock_pins.py)"
           pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
-      - name: Run upstream pre-commit hooks on candidate diff
+      - name: Run upstream pre-commit hooks on staged candidate
         shell: bash
         env:
-          SONAR_LINT_BASE: 0d0abd11f91c694e8642e5950646c849e6bf7d2c
+          SONAR_LINT_BASE: HEAD
         run: |
           set -euo pipefail
-          git diff --name-only -z --diff-filter=ACMRT 0d0abd11f91c694e8642e5950646c849e6bf7d2c HEAD > "$RUNNER_TEMP/changed-files"
+          git diff --cached --name-only -z --diff-filter=ACMRT > "$RUNNER_TEMP/changed-files"
           test -s "$RUNNER_TEMP/changed-files"
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
+          git diff --exit-code
+          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
