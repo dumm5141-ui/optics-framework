@@ -1,4 +1,4 @@
-name: "Optics 1687 Selenium v5 native validation (fork only)"
+name: "Optics 1687 Selenium v6 native validation (fork only)"
 
 on:
   pull_request:
@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 909cacd249c2f761ed87eb1f8602aaf8417cfd04
+          ref: 7721342663c7be688ba5ffb0df0c93e6731b8f89
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream feature branch
@@ -36,9 +36,9 @@ jobs:
       - name: Verify and stage exact patch without committing
         run: |
           set -euo pipefail
-          patch=../patch-source/drafts/1687-df6980c-selenium-http-only-v5.patch
+          patch=../patch-source/drafts/1687-df6980c-selenium-http-only-v6.patch
           test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
-          test "$(git hash-object "$patch")" = eed4d15d2f21aa3454fc1dd0c5349387d03651c0
+          test "$(git hash-object "$patch")" = 70652d6a49d918fec47fab296ba54e3c779e185d
           git apply --check "$patch"
           git apply --index "$patch"
           git diff --cached --check
@@ -73,5 +73,15 @@ jobs:
             tests/units/engines/drivers/test_webdriver_http_errors.py \
             tests/units/engines/drivers/test_selenium_http_hub.py \
             tests/units/engines/drivers/test_appium_dropped_session.py
+      - name: Run supplemental compatibility matrix against native Selenium
+        run: |
+          set -euo pipefail
+          matrix=../patch-source/drafts/1687-selenium-v5-compatibility-matrix.py
+          test "$(git hash-object "$matrix")" = 5d49e9637cc9b1a6cbf49327075717729b243595
+          target=tests/units/engines/drivers/test_selenium_1687_compatibility_matrix.py
+          test ! -e "$target"
+          trap 'rm -f "$target"' EXIT
+          cp "$matrix" "$target"
+          poetry run pytest -c pytest.toml --no-cov -q "$target"
       - name: Run upstream pytest command
         run: poetry run pytest -c pytest.toml --no-cov -q
