@@ -1,0 +1,75 @@
+diff --git a/optics_framework/helper/serve.py b/optics_framework/helper/serve.py
+--- a/optics_framework/helper/serve.py
++++ b/optics_framework/helper/serve.py
+@@ -71,6 +71,13 @@
+     if not api_token():
+         warn_if_exposed("optics serve", host)
+     updates.refresh_in_background("serve", then=internal_logger.warning)
++    if port == 0:
++        internal_logger.info("Test builder: open /builder on the port reported by Uvicorn.")
++    else:
++        browser_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
++        if ":" in browser_host and not browser_host.startswith("["):
++            browser_host = f"[{browser_host}]"
++        internal_logger.info("Test builder: http://%s:%d/builder", browser_host, port)
+ 
+     # Provide a uvicorn logging config that uses the project's console format
+     # This helps ensure the master and worker startup logs use the same formatting.
+diff --git a/tests/units/helpers/test_serve_builder.py b/tests/units/helpers/test_serve_builder.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/helpers/test_serve_builder.py
+@@ -0,0 +1,53 @@
++"""The serve command advertises a usable browser address without changing the bind."""
++from unittest.mock import Mock
++
++import pytest
++
++from optics_framework.helper import serve
++
++
++@pytest.mark.parametrize(("host", "port", "address"), [
++    ("127.0.0.1", 8000, "http://127.0.0.1:8000/builder"),
++    ("localhost", 8765, "http://localhost:8765/builder"),
++    ("0.0.0.0", 9000, "http://127.0.0.1:9000/builder"),
++    ("::", 9000, "http://[::1]:9000/builder"),
++    ("::1", 8000, "http://[::1]:8000/builder"),
++    ("2001:db8::1", 8000, "http://[2001:db8::1]:8000/builder"),
++    ("example.test", 8080, "http://example.test:8080/builder"),
++    ("127.0.0.1", 0, None),
++])
++@pytest.mark.parametrize("authenticated", [False, True])
++def test_serve_advertises_builder_without_changing_bind(monkeypatch, host, port, address, authenticated):
++    logger = Mock()
++    run = Mock()
++    warn = Mock()
++    refresh = Mock()
++    monkeypatch.setattr(serve, "internal_logger", logger)
++    monkeypatch.setattr(serve, "_apply_optics_logging_to_uvicorn", Mock())
++    monkeypatch.setattr(serve, "api_token", lambda: "secret-test-token" if authenticated else "")
++    monkeypatch.setattr(serve, "warn_if_exposed", warn)
++    monkeypatch.setattr(serve.updates, "refresh_in_background", refresh)
++    monkeypatch.setattr(serve.uvicorn, "run", run)
++
++    serve.run_uvicorn_server(host=host, port=port, workers=2)
++
++    run.assert_called_once()
++    assert run.call_args.args == (serve.APP_STRING,)
++    assert run.call_args.kwargs["host"] == host
++    assert run.call_args.kwargs["port"] == port
++    assert run.call_args.kwargs["workers"] == 2
++    refresh.assert_called_once_with("serve", then=logger.warning)
++    if authenticated:
++        warn.assert_not_called()
++    else:
++        warn.assert_called_once_with("optics serve", host)
++    logger.info.assert_called_once()
++    args = logger.info.call_args.args
++    message = args[0] % args[1:]
++    assert "secret-test-token" not in message
++    if address is None:
++        assert "/builder" in message
++        assert "port" in message
++        assert ":0/" not in message
++    else:
++        assert message == f"Test builder: {address}"
