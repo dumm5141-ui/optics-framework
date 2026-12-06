@@ -1,0 +1,70 @@
+diff --git a/optics_framework/engines/drivers/appium.py b/optics_framework/engines/drivers/appium.py
+--- a/optics_framework/engines/drivers/appium.py
++++ b/optics_framework/engines/drivers/appium.py
+@@ -1321,6 +1321,7 @@
+             internal_logger.debug(
+                 f"Failed swipe from ({x_coor},{y_coor}) to ({end_x},{end_y}): {e}"
+             )
++            raise
+ 
+     @supported_on(*POINTER)
+     def swipe_percentage(
+@@ -1444,6 +1445,7 @@
+                 self.event_sdk.capture_event_with_time_input(event_name, timestamp)
+         except Exception as e:
+             internal_logger.debug(f"Failed to scroll {direction}: {e}")
++            raise
+ 
+     @_on_tv
+     @supported_on(*POINTER)
+diff --git a/tests/units/engines/drivers/test_appium_gesture_refusal.py b/tests/units/engines/drivers/test_appium_gesture_refusal.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/engines/drivers/test_appium_gesture_refusal.py
+@@ -0,0 +1,46 @@
++"""Mobile swipe and scroll must report a driver refusal, not a successful gesture."""
++from unittest.mock import Mock
++
++import pytest
++from selenium.common.exceptions import InvalidSessionIdException, WebDriverException
++
++from tests.units.fake_appium import AppiumServer, started_driver
++
++ANDROID = {"platformName": "Android", "appium:automationName": "UiAutomator2", "appium:appPackage": "in.app"}
++IOS = {"platformName": "iOS", "appium:automationName": "XCUITest", "appium:bundleId": "in.app"}
++
++
++@pytest.mark.parametrize("capabilities", [ANDROID, IOS], ids=["android", "ios"])
++@pytest.mark.parametrize("gesture", ["swipe", "scroll"])
++@pytest.mark.parametrize("error_type", [None, WebDriverException, InvalidSessionIdException],
++                         ids=["accepted", "refused", "session lost"])
++def test_mobile_gesture_reports_the_server_outcome(monkeypatch, capabilities, gesture, error_type):
++    refusal = error_type("gesture refused") if error_type else None
++    server = AppiumServer({"actions": refusal} if refusal else {})
++    driver = started_driver(monkeypatch, server, capabilities)
++    remote_swipe = Mock(side_effect=refusal)
++    monkeypatch.setattr(driver._require_driver(), "swipe", remote_swipe, raising=False)
++    capture = Mock()
++    monkeypatch.setattr(driver.event_sdk, "capture_event_with_time_input", capture)
++    timestamp = driver.event_sdk.get_current_time_for_events()
++    monkeypatch.setattr(driver.event_sdk, "get_current_time_for_events", lambda: timestamp)
++    def invoke():
++        if gesture == "swipe":
++            return driver.swipe(100, 200, "up", 50, event_name="gesture")
++        return driver.scroll("down", 1200, event_name="gesture")
++
++    if refusal:
++        with pytest.raises(error_type, match="gesture refused") as caught:
++            invoke()
++        assert caught.value is refusal
++        capture.assert_not_called()
++    else:
++        invoke()
++        capture.assert_called_once_with("gesture", timestamp)
++    if gesture == "swipe" and capabilities == IOS:
++        assert len(server.commands("actions")) == 1
++        remote_swipe.assert_not_called()
++    elif gesture == "swipe":
++        remote_swipe.assert_called_once_with(100, 200, 100, 150, 1000)
++    else:
++        remote_swipe.assert_called_once_with(500, 1600, 500, 400, 1200)
