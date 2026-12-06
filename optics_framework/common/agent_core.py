@@ -743,15 +743,7 @@ class Recorder:
         if absent:
             notes.append("absent checks are not recordable as keywords")
         if terminal:
-            safe = [item for item in items if utils.split_locators(item) == [item]]
-            if len(safe) != len(items):
-                notes.append("a goal locator contains an unsupported list separator")
-            items = [item for item in safe if "${" not in item]
-            if len(items) != len(safe):
-                notes.append("a goal locator contains variable syntax that cannot be safely replayed literally")
-            if items and utils.split_locators("|".join(items)) != items:
-                notes.append("the goal locators cannot be combined into a safe list")
-                items = []
+            items = self._terminal_check_items(items, notes)
         self._notes += [(n, note) for note in notes]
         if items:
             values = {"elements": self._literal("|".join(items)), "rule": "all"}
@@ -762,6 +754,20 @@ class Recorder:
             if not terminal or not self._rows or self._rows[-1][1:] != row:
                 self._rows.append((n, *row))
         return notes
+
+    @staticmethod
+    def _terminal_check_items(items: list[str], notes: list[str]) -> list[str]:
+        """Keep only locators that replay literally through the existing list grammar."""
+        safe = [item for item in items if utils.split_locators(item) == [item]]
+        if len(safe) != len(items):
+            notes.append("a goal locator contains an unsupported list separator")
+        items = [item for item in safe if "${" not in item]
+        if len(items) != len(safe):
+            notes.append("a goal locator contains variable syntax that cannot be safely replayed literally")
+        if items and utils.split_locators("|".join(items)) != items:
+            notes.append("the goal locators cannot be combined into a safe list")
+            items = []
+        return items
 
     def keep(self, numbers: Collection[int]) -> None:
         """Keep only the rows of steps ``numbers`` and the elements they still use."""
