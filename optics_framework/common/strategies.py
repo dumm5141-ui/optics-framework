@@ -34,6 +34,9 @@ NO_SCREEN_MSG = (
 )
 
 _held_frames: ContextVar[dict[int, Any] | None] = ContextVar("held_frames", default=None)
+# Held under this key, never a source's id: a token each drop replaces, so ``read_again`` sees a move with no frame held.
+_MOVED = -1
+_view_held: ContextVar[bool] = ContextVar("view_held", default=False)
 
 
 @contextmanager
@@ -50,8 +53,36 @@ def one_capture_per_source() -> Iterator[None]:
 def drop_held_frames() -> None:
     """The screen has moved on: the next capture of each source is new."""
     held = _held_frames.get()
-    if held:
+    if held is not None:
         held.clear()
+        held[_MOVED] = object()
+
+
+@contextmanager
+def holding_view() -> Iterator[None]:
+    """Inside, a source that scrolls an element into view to find it leaves the screen where it is, and misses an
+    element outside it, so what it finds is on the screen together with what was found before."""
+    token = _view_held.set(True)
+    try:
+        yield
+    finally:
+        _view_held.reset(token)
+
+
+def view_held() -> bool:
+    """Whether a lookup must leave the screen where it is (``holding_view``)."""
+    return _view_held.get()
+
+
+def held_frames() -> dict[int, Any]:
+    """The frames held now, by source, to tell later with ``read_again`` whether a lookup took new ones."""
+    return dict(_held_frames.get() or {})
+
+
+def read_again(before: dict[int, Any]) -> bool:
+    """Whether a source's frame has been taken, replaced or dropped since ``before`` was held."""
+    now = _held_frames.get() or {}
+    return now.keys() != before.keys() or any(now[source] is not frame for source, frame in before.items())
 
 
 @contextmanager
@@ -1097,7 +1128,7 @@ class StrategyManager:
                 vision.setdefault(type(strategy), strategy)
         return [s for s in usable if not _is_vision(s)] + list(vision.values())
 
-    def _assert_round(self, state: _AssertState) -> tuple[bool, str, np.ndarray | None] | None:
+    def _assert_round(self, state: _AssertState) -> tuple[bool, str, np.ndarray | None, LocatorStrategy] | None:
         """Give each strategy one look at the elements still pending; the result once the rule is met."""
         state.frame = None
         state.vision_due = self._vision_due(state)
@@ -1162,7 +1193,7 @@ class StrategyManager:
 
     def _check_with(
         self, strategy: LocatorStrategy, pending: list[str], frame: np.ndarray | None, state: _AssertState
-    ) -> tuple[bool, str, np.ndarray | None] | None:
+    ) -> tuple[bool, str, np.ndarray | None, LocatorStrategy] | None:
         started = time.monotonic()
         try:
             hits, annotated_frame = strategy.check_elements(pending, state.visible, frame)
@@ -1183,7 +1214,7 @@ class StrategyManager:
         execution_tracer.log_attempt(strategy, str(state.elements), "success")
         if annotated_frame is None:
             annotated_frame = strategy._annotated_screen(hit_elements)
-        return True, timestamp, annotated_frame
+        return True, timestamp, annotated_frame, strategy
 
     def _can_strategy_assert_elements(self, strategy, element_type: str, method_name: str = "assert_elements") -> bool:
         """Check if strategy can assert elements for the given element type."""
