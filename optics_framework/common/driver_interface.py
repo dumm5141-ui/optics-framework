@@ -4,6 +4,7 @@ import inspect
 import textwrap
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, NoReturn, Optional
 
 from optics_framework.common.error import Code, OpticsError
@@ -315,6 +316,26 @@ class DriverInterface(ABC):
     def go_back(self, event_name: Optional[str] = None) -> None:
         self._unsupported("go_back")
 
+    def rotate(self, orientation: str, event_name: Optional[str] = None) -> None:
+        """Turn the screen to ``portrait`` or ``landscape``."""
+        self._unsupported("rotate")
+
+    def background_app(self, seconds: float, event_name: Optional[str] = None) -> None:
+        """Put the app in the background for ``seconds``, then bring it back to the front."""
+        self._unsupported("background_app")
+
+    def get_clipboard_text(self) -> str:
+        """Return the plaintext text on the device clipboard."""
+        self._unsupported("get_clipboard_text")
+
+    def set_clipboard_text(self, text: str, event_name: Optional[str] = None) -> None:
+        """Put plaintext ``text`` on the device clipboard."""
+        self._unsupported("set_clipboard_text")
+
+    def uses_host_clipboard(self) -> bool:
+        """Whether the session's clipboard is the one of the machine the driver runs on, as a headed browser's is."""
+        return False
+
     def device_platform(self) -> Optional[str]:
         """The device family the driver drives, such as ``android`` or ``ios``; None when it does not know."""
         return None
@@ -363,6 +384,10 @@ class DriverInterface(ABC):
         """Save the next download whose file name holds ``name`` into ``folder`` and return its path."""
         self._unsupported("wait_for_download")
 
+    def wait_for_response(self, url: str, method: Optional[str], status: Optional[int], timeout_s: float) -> dict[str, Any]:
+        """Claim the first completed matching response whose request began after the last action."""
+        self._unsupported("wait_for_response")
+
     def read_alert(self) -> Optional[tuple[str, list[str]]]:
         self._unsupported("read_alert")
 
@@ -382,6 +407,10 @@ class DriverInterface(ABC):
             Code.E0105,
             message=f"'{capability}' is not supported by the {type(self).__name__} driver.",
         )
+
+    def start_run_artifacts(self, output_dir: str) -> Callable[[bool], list[Path]] | None:
+        """Optionally start collecting artifacts and return their finalizer."""
+        return None
 
     def attach_screen(self, read: Optional[Callable[[], list[dict]]]) -> None:
         """Hands the driver a reader of the session's screen rows, or None when nothing reads the screen."""

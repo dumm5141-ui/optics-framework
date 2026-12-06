@@ -14,7 +14,8 @@ pytestmark = pytest.mark.black_box
 
 FIXTURE = pathlib.Path(__file__).parent / "web_fixture"
 STORE_URL = (FIXTURE / "index.html").as_uri()
-CAPABILITIES = {"browserName": "chrome", "goog:chromeOptions": {"args": ["--headless=new"]}}
+# A renderer that hangs on a local fixture page fails any journey in 30 s, not chromedriver's default 300 s.
+CAPABILITIES = {"browserName": "chrome", "goog:chromeOptions": {"args": ["--headless=new"]}, "timeouts": {"pageLoad": 30000}}
 
 CONFIG = """\
 driver_sources:
@@ -25,6 +26,8 @@ driver_sources:
         browserName: chrome
         goog:chromeOptions:
           args: ["--headless=new"]
+        timeouts:
+          pageLoad: 30000
 elements_sources:
   - selenium_find_element:
       enabled: true
@@ -186,6 +189,24 @@ def test_a_journey_uploads_a_file_through_its_field_label(tmp_path, server_url):
         "Assert Presence,Attached: notes.txt",
     ])
     assert run_project(project, use_printer=False) is True
+
+
+def test_a_journey_reads_what_the_page_copied_and_pastes_what_it_set(tmp_path, server_url):
+    project = _project(tmp_path, server_url, [
+        f"Launch Other App,{(FIXTURE / 'clipboard.html').as_uri()}",
+        "Press Element,Copy code",
+        "Assert Presence,Copied",
+        "Get Clipboard Text,store_as=copied",
+        "Assert Equality,${copied},REF-2026",
+        "Set Clipboard Text,WELCOME2026",
+        "Press Element,Paste",
+        "Assert Presence,Pasted",
+        "Assert Text,css=#code,WELCOME2026,2",
+    ])
+
+    assert run_project(project, use_printer=False) is True
+
+
 def test_a_drag_that_fails_after_the_press_lets_go_of_the_button(server_url):
     from selenium.webdriver.common.by import By
 
@@ -227,3 +248,12 @@ def test_get_logs_reads_chromes_console_and_page_errors(tmp_path, server_url):
     assert ("console", "checkout failed") in {(r["source"], r["message"]) for r in errors}
     assert any(r["source"] == "pageerror" and "late failure" in r["message"] for r in errors)
     assert again == []
+
+
+def test_a_press_at_a_point_reaches_an_svg_icon(tmp_path, server_url):
+    project = _project(tmp_path, server_url, [
+        f"Launch Other App,{(FIXTURE / 'icons.html').as_uri()}",
+        "Press By Percentage,50,50",
+        "Assert Presence,Saved,2",
+    ])
+    assert run_project(project, use_printer=False) is True

@@ -206,13 +206,28 @@ def _reorder() -> None:
 
 
 def is_secret_value(text: str) -> bool:
-    """Whether ``text`` is marked secret inline (``@:``) or is a value registered as a secret."""
-    return text.startswith(SENSITIVE_PREFIX) or text in (_active_secrets.get() or ())
+    """Whether ``text`` is marked secret inline (``@:``) or is a value registered as a secret: the session's, or one
+    this process masks everywhere, such as a value typed into a password field."""
+    return (
+        text.startswith(SENSITIVE_PREFIX)
+        or text in (_active_secrets.get() or ())
+        or text in _config_secrets
+        or text in _unscoped_secrets
+    )
 
 
 def mask_secrets(text: str, extra: Collection[str] = ()) -> str:
     known = {*(_active_secrets.get() or ()), *filter(None, extra)}
     ordered = sorted({*known, *_process_order}, key=len, reverse=True) if known else _process_order
+    # Report fields such as a stored response can already be JSON strings.
+    if "\\" in text:
+        escaped = {
+            json.dumps(secret, ensure_ascii=ascii_only)[1:-1]
+            for secret in ordered
+            for ascii_only in (True, False)
+        }.difference(ordered)
+        for secret in sorted(escaped, key=len, reverse=True):
+            text = text.replace(secret, "****")
     for secret in ordered:
         text = text.replace(secret, "****")
     text = _URL_PASSWORD.sub(r"\1****@", text)

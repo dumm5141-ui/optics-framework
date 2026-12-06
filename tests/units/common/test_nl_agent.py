@@ -69,6 +69,32 @@ def test_terminal_assertion_is_appended_after_curation():
     ]
 
 
+@pytest.mark.parametrize(
+    "label,goal,recorded",
+    [
+        ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt"),
+        ("store_as = receipt", "store_as = receipt", "elements=store_as = receipt"),
+        ("store_as=", "store_as=", "elements=store_as="),
+        ("text=receipt", "text=text=receipt", "text=text=receipt"),
+        ("TEXT=Receipt", "text=TEXT=Receipt", "text=TEXT=Receipt"),
+        ("text=text=receipt", "text=text=text=receipt", "text=text=text=receipt"),
+        ("text_only:Receipt", "text_only:Receipt", "text=text_only:Receipt"),
+        ("TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt"),
+        ("text_only: text_only:receipt", "text_only: text_only:receipt", "text=text_only: text_only:receipt"),
+        ("text=receipt", "e1", "text=text=receipt"),
+        ("TEXT=Receipt", "e1", "text=TEXT=Receipt"),
+        ("text_only:Receipt", "e1", "text=text_only:Receipt"),
+        ("TEXT_ONLY:Receipt", "e1", "text=TEXT_ONLY:Receipt"),
+        ("Receipt ready", "e1", "Receipt ready"),
+    ],
+)
+def test_terminal_assertion_preserves_literal_keyword_syntax(label, goal, recorded):
+    result = _run_agent([_decision("done", goal, "Order saved")], [label, "Order saved"], assert_on_done=True)
+
+    assert result.status == "done"
+    assert result.successful_steps == [("assert_presence", [f"{recorded}|Order saved", "rule=all"])]
+
+
 def test_terminal_assertion_does_not_duplicate_last_check():
     result = _run_agent(
         [_decision("check", "Receipt ready"), _decision("done", "Receipt ready")],

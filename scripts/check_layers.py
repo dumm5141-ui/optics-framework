@@ -28,7 +28,8 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "common.keyword_outcome", "common.runner.printers", "common.runner.event_stream",
     )),
     ("drivers", (
-        "engines.drivers.", "common.driver_interface", "common.session_liveness", "common.popup_screen", "common.session_logs",
+        "engines.drivers.", "common.driver_interface", "common.session_liveness", "common.popup_screen",
+        "common.session_logs", "common.network_capture",
     )),
     ("locator pipeline", (
         "common.strategies", "common.ocr_probe", "common.text_match", "common.elementsource_interface", "common.image_interface",
@@ -43,7 +44,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("keyword API", ("api.", "common.runner.keyword_register")),
     ("project reader", ("common.runner.data_reader",)),
     ("execution engine", ("common.execution", "common.runner.test_runnner", "helper.execute")),
-    ("front ends", ("helper.", "optics", "common.expose_api", "common.http_guard", "common.server_metrics", "")),
+    ("front ends", ("helper.", "optics", "common.expose_api", "common.http_guard", "common.server_metrics", "common.server_ops", "")),
 )
 
 
