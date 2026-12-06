@@ -1,0 +1,508 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -11,7 +11,7 @@
+ 1. `optics_framework/helper/cli.py:616` — `main()` dispatches via `ExecuteCommand.execute` (`cli.py:539`) → `execute_main(folder_path, runner, use_printer, include, exclude)` in `optics_framework/helper/execute.py:894`. `cli.py`'s helper imports sit in a `try/except ImportError` (`cli.py:20`) that shows the failure through `abort_with_panel` / `reinstall_guidance` (`helper/abort.py`); command-specific helpers are loaded on dispatch, with the same reinstall guidance if imports fail. The package root resolves the `Optics` re-export lazily (PEP 562) so importing `helper.cli` doesn't load the vision stack before that guard runs.
+ 2. `execute_main` delegates to `run_project` (`execute.py:1021`), which builds `ExecuteRunner(args)` (`execute.py:981`, subclass of `BaseRunner` at `execute.py:729`) and calls `asyncio.run(...)`. In-process callers (`quickstart`) use `run_project` to get a pass/fail value instead of `execute_main`'s `sys.exit(1)`.
+ 3. `BaseRunner.__init__` (`execute.py:726`) discovers and loads synchronously:
+-   - `find_files(folder_path)` (`execute.py:111`) sorts paths into `test_case` / `module` / `element` / `api` / `error_definitions` by CSV header or YAML keys, via `identify_file_content` (`execute.py:289`) and `_categorize_file_by_content` (`execute.py:219`). A YAML with both `driver_sources` and `element[s]_sources` is the project config (`_is_config_file`, `execute.py:199`); it is built with `config_from` (`common/config_handler.py:312`), so a value `Config` refuses stops the run with `E0501` naming the field and the value (a popup rule by its name, `popup_rules['Rate Us'].action.type`) instead of falling back to a driverless default; `resolve_config_file` (`common/config_handler.py:90`) expands `$NAME` / `${NAME}` / `${NAME:-default}` and makes `./`/`../` values absolute, raising `E0501` for an unset variable or a missing file (output paths are exempt). It runs only where a config *file* is read (execute/dry_run, `live._config_from_yaml`, `doctor._load_project_yaml`), never in `Config`: `optics serve`/`optics mcp` build `Config` from request bodies, and resolving there would let a remote caller read the server's environment and probe its files. `optics configure --edit` reads without resolving, so saving keeps the references.
++   - `find_files(folder_path)` (`execute.py:111`) sorts paths into `test_case` / `module` / `element` / `api` / `error_definitions` by CSV header or YAML keys, via `identify_file_content` (`execute.py:289`) and `_categorize_file_by_content` (`execute.py:219`). A YAML with both `driver_sources` and `element[s]_sources` is the project config (`_is_config_file`, `execute.py:199`); it is built with `config_from` (`common/config_handler.py:313`), so a value `Config` refuses stops the run with `E0501` naming the field and the value (a popup rule by its name, `popup_rules['Rate Us'].action.type`) instead of falling back to a driverless default; `resolve_config_file` (`common/config_handler.py:90`) expands `$NAME` / `${NAME}` / `${NAME:-default}` and makes `./`/`../` values absolute, raising `E0501` for an unset variable or a missing file (output paths are exempt). It runs only where a config *file* is read (execute/dry_run, `live._config_from_yaml`, `doctor._load_project_yaml`), never in `Config`: `optics serve`/`optics mcp` build `Config` from request bodies, and resolving there would let a remote caller read the server's environment and probe its files. `optics configure --edit` reads without resolving, so saving keeps the references.
+    - `_load_test_cases` (`execute.py:777`) / `_load_modules` (`:792`) / `_load_elements` (`:795`) / `_load_api_data` (`:824`) read files via `CSVDataReader` (`common/runner/data_reader.py:461`) / `YAMLDataReader` (`:477`) into `ModuleData` (`common/models.py:154`) / `ElementData` (`:169`) / `ApiData` (`:298`). `_load_error_definitions` (`execute.py:824`) reads `error_definitions.csv` via `read_error_definitions` (`data_reader.py:533`) into `ErrorDefinitions` (`models.py:333`).
+    - `_load_templates` → `discover_templates` (`execute.py:88`) collects images into `TemplateData` (`models.py:318`).
+    - `_filter_and_build_execution_queue` → `filter_test_cases` (`execute.py:345`, see "Test case selection") + `build_linked_list` (`execute.py:491`), which threads `TestCaseNode → ModuleNode → KeywordNode` (`models.py:77` / `:42` / `:36`); per-test setup/teardown get their own `Setup (<test>)` / `Teardown (<test>)` nodes. Each node has a `CaseKind` (`models.py:20`): only a name ending with "Suite Setup", "Suite Teardown", "Setup" or "Teardown" wraps the tests (`case_kind`, `execute.py:374`), and a second one of a kind stops the run with `E0503`.
+@@ -75,11 +75,11 @@
+ 
+ `optics live` runs keywords against a running target without a test folder. It is a **separate path from execute** (no `ExecutionEngine`, `EventManager` or JUnit) but reuses the keyword and element machinery.
+ 
+-1. `cli.py:528` `LiveCommand` → `live_main(folder_path)` (`helper/live.py:1506`); `LiveArgs` (`cli.py:558`) is the args model.
++1. `cli.py:528` `LiveCommand` → `live_main(folder_path)` (`helper/live.py:1507`); `LiveArgs` (`cli.py:558`) is the args model.
+ 2. `_compose_config` (`live.py:266`) builds a `Config` from the project folder (`_config_from_yaml` / `_load_partial_config`, `:209`/`:238`). Whichever single driver is enabled wins (`_enabled_drivers`, `:254`); no driver is hard-coded.
+ 3. `LiveController.__init__` (`live.py:316`) creates a `Session` via `SessionManager`, and `_build_registry` (`:448`) calls `build_keywords`, as `RunnerFactory.create_runner` does. Live executes through the API layer, so it gets self-healing, AOI and screenshots for free.
+ 4. `run_keyword` (`live.py:542`). Live builds its candidates and args with the runner's `step_candidates` and `step_arguments`, passing `_undefined_element` (`live.py:305`) so an undefined `${name}` fails as `E0901`, and runs them through the shared `fallback.run` in `_attempt_combos` (`:645`), so level 1 behaves as in the runner. `_run_single_combo` runs under `keyword_outcome.capture()`, so an error the keyword logs without raising fails it as `E0401`.
+-5. **Natural-language mode** — `NaturalLanguageAgent` (`common/nl_agent.py:243`) is a bounded loop (`max_steps`, default 15) over one `agent_core.AgentSession` per run (`run`, `nl_agent.py:259`; each session call runs in its own `asyncio.run`, so `run` raises inside a running loop). Each turn (`_turn`, `nl_agent.py:293`) observes the screen as `e<N>` ref rows, asks the LLM for one reply against `ACTION_SCHEMA` (`nl_agent.py:92`), and sends at most one correction (`_correction`, `nl_agent.py:405`). `AgentSession.act` runs, settles, judges and records each action. Guards on `session.steps` end runs that act blindly or stop changing the screen. The screenshot goes to the LLM only when `_wants_image` (`nl_agent.py:355`) asks for it, and a hard turn goes to the `escalation_model`. A failed screen read falls back to the page source (no refs; a `done` then ends as `done_unverified`), and an `E0106` ends the run as a lost session. `done` is gated by `AgentSession.check` (`_done`, `nl_agent.py:431`); a `done` without expectations ends as `done_unverified`. Wired in `LiveController._get_nl_agent` (`live.py:1202`), whose `_agent_call` (`live.py:680`) goes through `_attempt_combos`, so level-1 fallback still applies; driven by `run_natural_language` (`:1272`). Recording is commit-on-done: `_commit` (`live.py:1328`) keeps the run's steps and elements only for `done` / `done_unverified`, and `_elements_to_save` (`live.py:1345`) writes secret values as `<redacted>`. With `curate_on_done`, `_curate` (`nl_agent.py:587`) runs `curate_steps` (`step_curation.py:72`) to keep a minimal replayable subset; any abnormal outcome keeps every step, so curation never destroys a working recording. The LLM comes from `session.optics.get_llm()` (`gemini` / `openai` / `anthropic`, each a same-named extra; `optics-framework[llm]` installs all). Screenshot bytes for self-heal and NL mode come from `StrategyManager.capture_screenshot_bytes` (`strategies.py:1263`), which prefers each source's native encoded screenshot.
++5. **Natural-language mode** — `NaturalLanguageAgent` (`common/nl_agent.py:242`) is a bounded loop (`max_steps`, default 15) over one `agent_core.AgentSession` per run (`run`, `nl_agent.py:260`; each session call runs in its own `asyncio.run`, so `run` raises inside a running loop). Each turn (`_turn`, `nl_agent.py:294`) observes the screen as `e<N>` ref rows, asks the LLM for one reply against `ACTION_SCHEMA` (`nl_agent.py:91`), and sends at most one correction (`_correction`, `nl_agent.py:406`). `AgentSession.act` runs, settles, judges and records each action. Guards on `session.steps` end runs that act blindly or stop changing the screen. The screenshot goes to the LLM only when `_wants_image` (`nl_agent.py:356`) asks for it, and a hard turn goes to the `escalation_model`. A failed screen read falls back to the page source (no refs; a `done` then ends as `done_unverified`), and an `E0106` ends the run as a lost session. `done` is gated by `AgentSession.check` (`_done`, `nl_agent.py:432`); a `done` without expectations ends as `done_unverified`. Wired in `LiveController._get_nl_agent` (`live.py:1202`), whose `_agent_call` (`live.py:683`) goes through `_attempt_combos`, so level-1 fallback still applies; driven by `run_natural_language` (`:1273`). Recording is commit-on-done: `_commit` (`live.py:1329`) keeps the run's steps and elements only for `done` / `done_unverified`, and `_elements_to_save` (`live.py:1346`) writes secret values as `<redacted>`. With `curate_on_done`, `_curate` (`nl_agent.py:601`) runs `curate_steps` (`step_curation.py:72`) to keep a minimal replayable subset; any abnormal outcome keeps every step, so curation never destroys a working recording. With `nl_agent.assert_on_done: true` (off by default), the verified goal's recordable presence checks are added after curation, without duplicating the last check; unsupported locators are reported for manual assertion. The LLM comes from `session.optics.get_llm()` (`gemini` / `openai` / `anthropic`, each a same-named extra; `optics-framework[llm]` installs all). Screenshot bytes for self-heal and NL mode come from `StrategyManager.capture_screenshot_bytes` (`strategies.py:1263`), which prefers each source's native encoded screenshot.
+ 6. The TUI is `helper/live_tui.py`. `/save` (`live.py:761`, `save(test_case, module_name, *, allow_append=False)`) **appends** to `modules/modules.csv`, `test_cases/test_cases.csv` and `elements/elements.csv`, one module per `/save`. A name collision raises `SaveConflictError` (`:172`) unless `allow_append=True`.
+ 
+ Device features are Appium only, for Android and iOS: `list_devices` (`live.py:1088`) shells out to `adb` and `idevice_id` and `switch_device` (`:1095`) rebuilds the session with the chosen `udid`, gated by `supports_device_switching` (`:1017`). The `adb` hot-plug monitor is Android only (`supports_adb_hotplug`). If device hot-swap should generalise, it belongs behind `DriverInterface`, not in `helper/live.py`.
+@@ -95,16 +95,16 @@
+ ## MCP server journey (`optics mcp`)
+ 
+ `optics mcp` exposes the keywords over MCP. It is a **thin in-process wrapper over `common/expose_api.py`**: it does only transport and rendering, never its own session or execution logic. The agent logic lives in three core modules that the NL agent shares:
+-- `common/agent_core.py`: `AgentSession` (`agent_core.py:812`), built from async `read(png)` and `run(keyword, params)`, with the `RefTable`, the steps and a `Recorder` (`agent_core.py:679`). `AgentSession.act` (`agent_core.py:966`): `prepare` (`agent_core.py:622`; resolves the target and builds keyword calls, raising `Fail` for `stale_ref`, `unknown_ref`, `ambiguous`, `invalid_params` or `no_locator`; an agent's `${name}` may fill only a locator or a text-entry keyword's typed text, so a page-influenced reply cannot put a session value into a URL or script) → loop guard → calls (`session_lost` raises at once) → settle (after a non-typing success, at most 2 extra reads 0.6 s apart until two reads agree; a screen with no rows is re-read while loading; read-only keywords read once, `_waits_for_change`) → `screen_snapshot.verify`, polled for up to `EXPECT_WAIT_S` while an expectation is unmet → `Recorder.add`.
++- `common/agent_core.py`: `AgentSession` (`agent_core.py:840`), built from async `read(png)` and `run(keyword, params)`, with the `RefTable`, the steps and a `Recorder` (`agent_core.py:679`). `AgentSession.act` (`agent_core.py:994`): `prepare` (`agent_core.py:622`; resolves the target and builds keyword calls, raising `Fail` for `stale_ref`, `unknown_ref`, `ambiguous`, `invalid_params` or `no_locator`; an agent's `${name}` may fill only a locator or a text-entry keyword's typed text, so a page-influenced reply cannot put a session value into a URL or script) → loop guard → calls (`session_lost` raises at once) → settle (after a non-typing success, at most 2 extra reads 0.6 s apart until two reads agree; a screen with no rows is re-read while loading; read-only keywords read once, `_waits_for_change`) → `screen_snapshot.verify`, polled for up to `EXPECT_WAIT_S` while an expectation is unmet → `Recorder.add`.
+-- `common/screen_snapshot.py`: `Row` (its `state` shows what a control holds: `= "x"`, `(checked)`/`(unchecked)`, or `(filled)` for a secret, from the `value`/`checked`/`filled` keys that `BOUNDS_JS` and `UIHelper._compact_entry` add; a state change is a changed row in `diff`), `listed_added` (a diff reply lists at most `DIFF_ROWS` added rows, controls first, and `REMOVED_ROWS` removed rows), `RefTable` (`screen_snapshot.py:408`), `diff`, `verify` (`screen_snapshot.py:554`), `ladder` (`screen_snapshot.py:661`; `act` acts now, `save` is recorded, `replay` is what a replay uses) and `is_secret` (`screen_snapshot.py:679`). `RefTable.snapshot` keys each row statelessly by `_identity` (a native id that no other row has, else a unique positionless locator plus nearby context, else bounds/class/label; a window title is never context and a field has one key empty and filled, so text that changes around a control does not move its ref) and keeps a session-long key-to-ref map, so a ref survives overlays, filters and relabels and returns on an earlier screen. A row read by OCR (`"ocr": True`) is keyed by its letters and digits (symbol-only text by itself), since camera frames move OCR boxes; it keeps its earlier text when a new read differs only by case or a punctuation mark read as another (`_same_reading`).
++- `common/screen_snapshot.py`: `Row` (its `state` shows what a control holds: `= "x"`, `(checked)`/`(unchecked)`, or `(filled)` for a secret, from the `value`/`checked`/`filled` keys that `BOUNDS_JS` and `UIHelper._compact_entry` add; a state change is a changed row in `diff`), `listed_added` (a diff reply lists at most `DIFF_ROWS` added rows, controls first, and `REMOVED_ROWS` removed rows), `RefTable` (`screen_snapshot.py:408`), `diff`, `verify` (`screen_snapshot.py:554`), `ladder` (`screen_snapshot.py:663`; `act` acts now, `save` is recorded, `replay` is what a replay uses) and `is_secret` (`screen_snapshot.py:681`). `RefTable.snapshot` keys each row statelessly by `_identity` (a native id that no other row has, else a unique positionless locator plus nearby context, else bounds/class/label; a window title is never context and a field has one key empty and filled, so text that changes around a control does not move its ref) and keeps a session-long key-to-ref map, so a ref survives overlays, filters and relabels and returns on an earlier screen. A row read by OCR (`"ocr": True`) is keyed by its letters and digits (symbol-only text by itself), since camera frames move OCR boxes; it keeps its earlier text when a new read differs only by case or a punctuation mark read as another (`_same_reading`).
+ - `common/keyword_outcome.py`: collects one keyword run's outcome in a ContextVar (`capture`, `keyword_outcome.py:94`): the winning strategy and the first ERROR logged on `optics.internal` without a raise (`asyncio.to_thread` carries the ContextVar along).
+ 
+ 1. `cli.py:MCPCommand` → `run_mcp_server(transport, host, port, toolset)` (`helper/mcp_server.py:1415`); `MCPArgs` (`cli.py:197`): `--transport {stdio,http}` (default stdio), `--toolset {core,full}` (default `OPTICS_MCP_TOOLSET`, else `core`). `optics mcp install` calls `mcp_install.install(toolset)`: it adds a user-scope entry with an absolute command, then removes this folder's local entry, and names any project or other-folder entry that still wins.
+ 2. `build_server(toolset)` (`mcp_server.py:1214`) builds a `fastmcp.FastMCP` with `SERVER_INSTRUCTIONS` (`mcp_server.py:159`, about 2,150 characters). Every tool carries all four MCP annotations (`_annotations`, `mcp_server.py:250`), and each core tool has a lean input schema and no output schema (it replies with text and, for a screenshot, an image).
+-   - **Core (default)** — `start_session`, `terminate_session`, `observe`, `tap`, `type_text`, `scroll`, `press_key`, `launch_app`, `batch`, `check`, `run_keyword`, and `send_feedback` unless the user opted out (see "Update notice and agent feedback"). `batch` (`_batch`) runs several tap/type/key steps under one lock through `AgentSession.act`, stops at the first failure and replies with the diff from before the first step. Acting tools go through `_act` (`mcp_server.py:825`) → `_guarded` → `AgentSession.act`, and `_step_reply` (`mcp_server.py:805`) renders the `Step` as short text, the whole reply: Claude Code shows `structuredContent` in place of the text, so the core tools send none, and a keyword tool that returns a dict sends the same JSON as its text. `run` is `_run` (`mcp_server.py:693`): `expose_api.execute_keyword` under `keyword_outcome.capture()` (a logged error without a raise becomes `E0401`, `silent_failure`). `verified` is `pass|fail|unknown`; an unreadable screen gives `unknown`, and an action whose target was not named exactly and was found by OCR or image is never `pass` (a camera's OCR row is named exactly: `Prepared.exact`). The loop guard refuses an action when the last three steps since the last `observe`/`check` had the same `attempt_key` (`agent_core.py:651`) and made no progress. `check` (`_check`, `mcp_server.py:883`) calls `AgentSession.check` (`agent_core.py:1053`). `observe` (`_observe_screen`, `mcp_server.py:911`) issues refs. `run_keyword` (one misnamed param is taken as the one required param still missing, in `agent_core.bind`) reaches every keyword in `keyword_catalog` (`agent_core.py:291`; coordinate keywords only with `OPTICS_MCP_ALLOW_COORDINATE_TAPS=1`, see `_reachable` (`mcp_server.py:270`)), expands refs to live locators and clamps timeouts to 60 s.
++   - **Core (default)** — `start_session`, `terminate_session`, `observe`, `tap`, `type_text`, `scroll`, `press_key`, `launch_app`, `batch`, `check`, `run_keyword`, and `send_feedback` unless the user opted out (see "Update notice and agent feedback"). `batch` (`_batch`) runs several tap/type/key steps under one lock through `AgentSession.act`, stops at the first failure and replies with the diff from before the first step. Acting tools go through `_act` (`mcp_server.py:825`) → `_guarded` → `AgentSession.act`, and `_step_reply` (`mcp_server.py:805`) renders the `Step` as short text, the whole reply: Claude Code shows `structuredContent` in place of the text, so the core tools send none, and a keyword tool that returns a dict sends the same JSON as its text. `run` is `_run` (`mcp_server.py:693`): `expose_api.execute_keyword` under `keyword_outcome.capture()` (a logged error without a raise becomes `E0401`, `silent_failure`). `verified` is `pass|fail|unknown`; an unreadable screen gives `unknown`, and an action whose target was not named exactly and was found by OCR or image is never `pass` (a camera's OCR row is named exactly: `Prepared.exact`). The loop guard refuses an action when the last three steps since the last `observe`/`check` had the same `attempt_key` (`agent_core.py:651`) and made no progress. `check` (`_check`, `mcp_server.py:883`) calls `AgentSession.check` (`agent_core.py:1081`). `observe` (`_observe_screen`, `mcp_server.py:911`) issues refs. `run_keyword` (one misnamed param is taken as the one required param still missing, in `agent_core.bind`) reaches every keyword in `keyword_catalog` (`agent_core.py:291`; coordinate keywords only with `OPTICS_MCP_ALLOW_COORDINATE_TAPS=1`, see `_reachable` (`mcp_server.py:270`)), expands refs to live locators and clamps timeouts to 60 s.
+    - **Full** — the older surface: one string-typed tool per public `ActionKeyword`/`AppManagement`/`Verifier` method (`_make_keyword_tool` (`mcp_server.py:982`), defaults via `_stringify_params` (`mcp_server.py:245`), `agent_core.RESOURCE_KEYWORDS` excluded), `screenshot`, and the non-clashing core tools (`scroll` and `launch_app` stay keyword tools).
+    - **`start_session`** — without `elements_sources`, `_default_sources_for_driver` (`mcp_server.py:88`) fills the driver's sources (`ElementSourceFactory.available_sources`, ranked by `_SOURCE_RANK`); an explicit empty list is kept. An entry is a source name or a config.yaml entry (`{"camera_screenshot": {"capabilities": {...}}}`), so a local caller sets a webcam's `camera_index`, `find_screen` and `rotation`; `_refuse_server_side_reads` still refuses a remote caller's camera. With `app`, it also launches it.
+-   - **Resources** (each with an explicit `mime_type`) — `optics://keywords` (what the `run_keyword` enum accepts, as `{keyword, params, about}`; with one session open it leaves out `_Slot.unsupported`, and `run_keyword` refuses those keywords as `unsupported`), `optics://project-format`, `optics://browser-profiles` (local Chrome/Edge profiles; only a stdio server lists them or accepts a caller's `capabilities.profile`, via `expose_api.server_reads_allowed` and `_refuse_server_side_reads`; a caller's `user_data_dir` is always refused), `optics://session/{session_id}/{screenshot,source,elements,screen_elements}`, `optics://session/{session_id}/logs` (the newest 200 warning and error lines `Get Logs` reads, without moving its `since_last_call` cursor) and `optics://session/{session_id}/steps` (`_steps`, `mcp_server.py:933`): steps plus `modules_csv`/`elements_csv` from `Recorder.csv` (`agent_core.py:752`). An ended session's steps stay readable by its owner: in memory (`_ENDED`), and for a stdio caller also in `$OPTICS_HOME/mcp/steps/<id>.json` (`_save`), written after each call and on shutdown, so they outlive a server restart; files older than 7 days are pruned. The Recorder writes element params as `${name}` with `ladder(...).save` rungs and params as the CSV runner binds them (`agent_core.runner_params`). A typed value is secret when `is_secret` marks the target row or the field `agent_core.Focus` holds, judged on the screen before the typing; with no held field, or one that is not an input, any secret field on the screen counts (and a raw XPath/CSS locator that names no row counts when the screen has a secret field). Secret values are saved as a `<field> value` element written as `<redacted>`, and a secret input's label is never its element name. `optics live` shares the same `Focus`.
++   - **Resources** (each with an explicit `mime_type`) — `optics://keywords` (what the `run_keyword` enum accepts, as `{keyword, params, about}`; with one session open it leaves out `_Slot.unsupported`, and `run_keyword` refuses those keywords as `unsupported`), `optics://project-format`, `optics://browser-profiles` (local Chrome/Edge profiles; only a stdio server lists them or accepts a caller's `capabilities.profile`, via `expose_api.server_reads_allowed` and `_refuse_server_side_reads`; a caller's `user_data_dir` is always refused), `optics://session/{session_id}/{screenshot,source,elements,screen_elements}`, `optics://session/{session_id}/logs` (the newest 200 warning and error lines `Get Logs` reads, without moving its `since_last_call` cursor) and `optics://session/{session_id}/steps` (`_steps`, `mcp_server.py:933`): steps plus `modules_csv`/`elements_csv` from `Recorder.csv` (`agent_core.py:780`). An ended session's steps stay readable by its owner: in memory (`_ENDED`), and for a stdio caller also in `$OPTICS_HOME/mcp/steps/<id>.json` (`_save`), written after each call and on shutdown, so they outlive a server restart; files older than 7 days are pruned. The Recorder writes element params as `${name}` with `ladder(...).save` rungs and params as the CSV runner binds them (`agent_core.runner_params`). A typed value is secret when `is_secret` marks the target row or the field `agent_core.Focus` holds, judged on the screen before the typing; with no held field, or one that is not an input, any secret field on the screen counts (and a raw XPath/CSS locator that names no row counts when the screen has a secret field). Secret values are saved as a `<field> value` element written as `<redacted>`, and a secret input's label is never its element name. `optics live` shares the same `Focus`.
+ 3. **Per-session state** — `_Slot` (`mcp_server.py:310`) holds the `AgentSession`, an `asyncio.Lock`, a `busy` flag, `last_used` and its `owner`: a session belongs to the MCP client connection that started it (`_caller`), and every tool and resource looks it up through `_owned`, so another client can neither use it nor see its id. `_slot` (`mcp_server.py:629`) picks the only open session when `session_id` is empty (`_start` ends a session whose slot could not be built, so none keeps a browser), after `_sweep` (`mcp_server.py:565`) ends other callers' sessions idle past `OPTICS_MCP_SESSION_IDLE_S` (default 900, `0` off). `_guarded` (`mcp_server.py:642`) serialises calls, caps each at `OPTICS_MCP_CALL_TIMEOUT_S` (default 100) and keeps the session busy until a timed-out driver call ends. `_driver_read` (`mcp_server.py:681`) holds `keyword_lock` around screen reads.
+ 4. **Procedures by link, not by tool**: a skill is the procedure for one whole task (a migration, a suite from a session, a failed run, CI, a device setup), and each one is a page of the site (`.well-known/agent-skills/<name>/SKILL.md` in the optics-framework-org repo), so it costs no tokens until an agent needs it. `SERVER_INSTRUCTIONS` ends with one line that sends an agent to the site's `skills.md` before a whole task and names `docs/llms.txt`, the index of the reference pages (config.yaml, keywords, error codes). A reply carries the link of one skill at the moment it applies: a `start_session` that cannot start names the setup skill of its target (`_setup_lines`, `mcp_server.py:390`), and `terminate_session` names `write-a-suite` when the session recorded steps and carries the rule to build only from the recording, and the recorded `modules_csv`, `elements_csv` and notes when they fit whole in the reply (`_INLINE_MAX_CHARS`), since an agent reads replies but seldom resources; `optics://project-format` ends with the link of `skills.md`. `_fail_lines` adds a page to the `Next:` line of the failures a page helps with: `Fail.docs` first (`_with_hints` sets it to the keyword's own section, `_keyword_page`), then the code's `ErrorSpec.docs` (a config error links `config.md`), then `_DOCS_PAGES` by kind. The server never fetches a link, the links live only in `mcp_server.py` (`agent_core` is shared with NL mode), and a skill name that a release links stays on the site. Put what an agent needs on every turn in the instructions or a tool schema, and what only some sessions need in a skill. No model read a resource unprompted in the benchmark, and a docs tool would cost schema tokens on every turn.
+ 5. **Errors are tool results**: `as_fail` (`agent_core.py:243`) maps exceptions to a `Fail` (`agent_core.py:123`) with a kind, the optics code, one fact line and a `Next:` line from `agent_core.ADVICE`. `E0101`/`E0103`/`E0106` end the session through `_end` (`mcp_server.py:549`); `E0102` does not. Only the full toolset still raises `ToolError`.
+@@ -180,7 +180,7 @@
+ 
+ The chains are independent; `Code` tells level 1 which ladder raised.
+ 
+-**Level 4 — AI self-heal (opt-in).** When level 2 exhausts inside `_act_until_success` (`action_keyword.py:664`), it calls `self._ai_self_heal(...)` (`:340`) before raising. Two exits skip it: when every located result's act fails with `E0105`, `_after_failed_acts` re-raises that `E0105`, since no other element or heal can do an action the platform does not have; and `drag_element` passes `heal=False`, since a heal action names one target, so a heal could only report a drag that never happened. It is **inert unless enabled**: `Config.ai_self_heal: bool = False` (`config_handler.py:247`) *and* a working `llm_models` entry (`_ai_self_heal_ready`, `action_keyword.py:388`); a broken LLM degrades to inert. `AISelfHealHandler.heal` (`ai_self_heal.py:413`) runs a bounded ReAct loop over screenshot + `screen_snapshot` ref rows + the failed intent, with `HEAL_ACTION_SCHEMA` (`ai_self_heal.py:151`). The prompt names the target by its locator and, when known, by its suite element name: every `${name}` resolution site calls `step_params.name_locators`, and `_ai_self_heal` reads `test_context.element_names`. `closest_rows` ranks the screen rows against both, and the failed keyword, run again on a row that the locator itself names (`names_target`), completes the heal whatever the model's `completed` says (`complete_on_target`; a keyword that types a value completes only with that value). The handler names no keyword. `ActionKeyword` gives it the allowlist (`_heal_catalog`) and the prompt notes for those keywords (`HEAL_GUIDE`), and `agent_core.TYPED_VALUE_PARAMS` and `NON_VERIFYING_KEYWORDS` tell it which keywords type a value and which only move the screen. Self-heal does not use `AgentSession`. It shares the mechanism with NL mode: screen rows and ladders (`screen_snapshot`), the keyword tables, `signature_line` and `keyword_line` (`agent_core`), and `curation_prompt` with `curate_steps` (`step_curation`). A ref target becomes its `ladder` in `_bind_target` (`ai_self_heal.py:479`), so the recorded step keeps a stable locator, and params are logged in the form the CSV runner binds (a param past the hidden AOI params replays as `index=<n>`). Keyword actions run through `ActionKeyword._heal_execute` (`action_keyword.py:452`) on the allowlist in `_heal_dispatch` (`:327`) — `press_element`, `long_press_element`, `enter_text`, `scroll`, `swipe_by_percentage`, `press_keycode`, `press_by_percentage` — so healing uses the same locate ladder, with self-heal disabled during each call to avoid recursion. A popup stop (`E0206`, `E0407`, `E0408`) raised inside one ends the heal and fails the step as it is. A recovered step joins `_recent_steps` (`:324`) for `/save`. Both `TestRunner` and `PytestRunner` use `pop_heal` (`test_runnner.py:227`) to read and clear the heal record around every keyword, so a heal inside `Run Loop` or `Condition` counts for that keyword. A healed keyword's PASS event carries `healed`, `heal_summary` and `heal_steps` in `extra` (`heal_extra`, shared with `KeywordExecutor`): the replacement steps as JSON, masked, with each value of the keyword's `${name}` params written back as `${name}`. `JUnitEventHandler` writes them on its `<kw>` as `healed="true"` and a `<heal summary>` with one `<step keyword>` per step (`<arg>` children). Self-heal curates its steps through the same `curation_prompt` and `curate_steps` as NL mode (`step_curation.py`). Each loop keeps its own policy: the prompt, the reply schema, how an action runs and when the goal is reached. Two rules are still written in both loops, so change them together: a row that shares its text with another row is refused (`_shared_text_index` in `agent_core`, `_bind_target` in `ai_self_heal`), and the model does not see a secret typed value (`Focus`, `VALUE_PLACEHOLDER`).
++**Level 4 — AI self-heal (opt-in).** When level 2 exhausts inside `_act_until_success` (`action_keyword.py:664`), it calls `self._ai_self_heal(...)` (`:340`) before raising. Two exits skip it: when every located result's act fails with `E0105`, `_after_failed_acts` re-raises that `E0105`, since no other element or heal can do an action the platform does not have; and `drag_element` passes `heal=False`, since a heal action names one target, so a heal could only report a drag that never happened. It is **inert unless enabled**: `Config.ai_self_heal: bool = False` (`config_handler.py:248`) *and* a working `llm_models` entry (`_ai_self_heal_ready`, `action_keyword.py:388`); a broken LLM degrades to inert. `AISelfHealHandler.heal` (`ai_self_heal.py:413`) runs a bounded ReAct loop over screenshot + `screen_snapshot` ref rows + the failed intent, with `HEAL_ACTION_SCHEMA` (`ai_self_heal.py:151`). The prompt names the target by its locator and, when known, by its suite element name: every `${name}` resolution site calls `step_params.name_locators`, and `_ai_self_heal` reads `test_context.element_names`. `closest_rows` ranks the screen rows against both, and the failed keyword, run again on a row that the locator itself names (`names_target`), completes the heal whatever the model's `completed` says (`complete_on_target`; a keyword that types a value completes only with that value). The handler names no keyword. `ActionKeyword` gives it the allowlist (`_heal_catalog`) and the prompt notes for those keywords (`HEAL_GUIDE`), and `agent_core.TYPED_VALUE_PARAMS` and `NON_VERIFYING_KEYWORDS` tell it which keywords type a value and which only move the screen. Self-heal does not use `AgentSession`. It shares the mechanism with NL mode: screen rows and ladders (`screen_snapshot`), the keyword tables, `signature_line` and `keyword_line` (`agent_core`), and `curation_prompt` with `curate_steps` (`step_curation`). A ref target becomes its `ladder` in `_bind_target` (`ai_self_heal.py:479`), so the recorded step keeps a stable locator, and params are logged in the form the CSV runner binds (a param past the hidden AOI params replays as `index=<n>`). Keyword actions run through `ActionKeyword._heal_execute` (`action_keyword.py:452`) on the allowlist in `_heal_dispatch` (`:327`) — `press_element`, `long_press_element`, `enter_text`, `scroll`, `swipe_by_percentage`, `press_keycode`, `press_by_percentage` — so healing uses the same locate ladder, with self-heal disabled during each call to avoid recursion. A popup stop (`E0206`, `E0407`, `E0408`) raised inside one ends the heal and fails the step as it is. A recovered step joins `_recent_steps` (`:324`) for `/save`. Both `TestRunner` and `PytestRunner` use `pop_heal` (`test_runnner.py:227`) to read and clear the heal record around every keyword, so a heal inside `Run Loop` or `Condition` counts for that keyword. A healed keyword's PASS event carries `healed`, `heal_summary` and `heal_steps` in `extra` (`heal_extra`, shared with `KeywordExecutor`): the replacement steps as JSON, masked, with each value of the keyword's `${name}` params written back as `${name}`. `JUnitEventHandler` writes them on its `<kw>` as `healed="true"` and a `<heal summary>` with one `<step keyword>` per step (`<arg>` children). Self-heal curates its steps through the same `curation_prompt` and `curate_steps` as NL mode (`step_curation.py`). Each loop keeps its own policy: the prompt, the reply schema, how an action runs and when the goal is reached. Two rules are still written in both loops, so change them together: a row that shares its text with another row is refused (`_shared_text_index` in `agent_core`, `_bind_target` in `ai_self_heal`), and the model does not see a secret typed value (`Focus`, `VALUE_PLACEHOLDER`).
+ 
+ ## Keyword entry points (there are eight)
+ 
+@@ -220,12 +220,12 @@
+ - **Web element values (Selenium):** both sources use `find` (`selenium_locator.py:16`) and `check` (`:36`). The factory injects the `SeleniumDriver` wrapper, not the WebDriver; sources reach the WebDriver with `SeleniumDriver.require_webdriver` (`engines/drivers/selenium.py:209`). Only `SeleniumFindElement.locate` waits (`element_timeout_ms`). Visibility uses `utils.VISIBLE_FLAGS_JS`, as Playwright does, and screen elements use the shared `WebDomInspector`.
+ - **A new element source:** `engines/elementsources/<name>.py` implementing `ElementSourceInterface`, with `REQUIRED_DRIVER_TYPE` so `ElementSourceFactory._find_matching_driver` (`factories.py:101`) injects `driver=` (e.g. `AppiumFindElement.REQUIRED_DRIVER_TYPE = "appium"` at `engines/elementsources/appium_find_element.py:15`). Implement what your strategies need: `locate` (XPath/Text), `capture` (OCR/image/screenshot), `get_page_source`. A capture-only source that works with any driver sets `ACCEPTS_ANY_DRIVER = True` (`camera_screenshot`, `usb_screenshot`): `_find_matching_driver` (`factories.py:101`) injects the first enabled driver, and `utils.is_appium_source` makes `_pixel_scale_for_source` (`common/utils.py:1313`) map its OCR/image matches into an Appium driver's window. Override `can_locate(element)` if it handles only some locators, and `check_elements(elements, visible)` (`common/elementsource_interface.py:107`) with a non-waiting check to keep assertion rounds fast. If plain-text lookups are anything looser than exact (fuzzy, `contains()`, loose-match flags), gate the loose path behind `Config.strict_element_match` via a `_strict_element_match()` helper (`self.driver.event_sdk.config_handler.config.strict_element_match`, `False` on `AttributeError`), for both `locate` and `assert_elements`, as `AppiumPageSource`, `SeleniumPageSource` and `PlaywrightPageSource` do. With the `False` default a fuzzy near-miss can satisfy a presence check, so suites that tell near-miss labels apart need `strict_element_match: true`. If its `locate` polls until the element timeout (as the Playwright and Selenium find-element sources do), set `polls_for_element = True` so `ocr_while_waiting` can read the screen during the polls.
+ - **A new OCR / image detector:** `engines/vision_models/ocr_models/` or `…/image_models/` implementing `TextInterface` (only `detect_text`; never match text in the engine) / `ImageInterface`, loaded by `TextFactory` (`factories.py:125`) / `ImageFactory` (`factories.py:116`). An OCR engine that sends each frame to a remote service sets `runs_locally = False`, so it is never read speculatively (billed and uploaded for a read the DOM may make unnecessary).
+-- **A new LLM backend:** `engines/llm_models/<name>.py` subclassing `LLMInterface` (`common/llm_interface.py:58`; abstract `generate`, plus shared `generate_json`, `missing_extra_error` and `image_mime_type`), selected by **module filename = config key** (e.g. `GeminiLLM` at `engines/llm_models/gemini.py:39`, `OpenAILLM` at `openai.py:25`, `AnthropicLLM` at `anthropic.py:23`) via `LLMFactory` (`factories.py:134`). Name the pyproject extra after the key, register it in `LLM_ENGINES` (`helper/setup.py`) and the `llm` bundle, and add a disabled default in `Config.__init__` (`config_handler.py:259`). Response schemas (`ACTION_SCHEMA`, `HEAL_ACTION_SCHEMA`, `CURATION_SCHEMA`) are plain JSON Schema; each engine adapts them to its provider. Read a key with `api_key(caps, default_env)` (`common/llm_interface.py:33`): `capabilities.api_key` first, then the variable `capabilities.api_key_env` names. A Google key *file* in `capabilities.credentials_path` is loaded by `service_account_credentials` (`common/google_credentials.py:11`). Pass `request_timeout_s(caps)` to the SDK timeout so a hung request raises (wrapped as `E0801`).
++- **A new LLM backend:** `engines/llm_models/<name>.py` subclassing `LLMInterface` (`common/llm_interface.py:58`; abstract `generate`, plus shared `generate_json`, `missing_extra_error` and `image_mime_type`), selected by **module filename = config key** (e.g. `GeminiLLM` at `engines/llm_models/gemini.py:39`, `OpenAILLM` at `openai.py:25`, `AnthropicLLM` at `anthropic.py:23`) via `LLMFactory` (`factories.py:134`). Name the pyproject extra after the key, register it in `LLM_ENGINES` (`helper/setup.py`) and the `llm` bundle, and add a disabled default in `Config.__init__` (`config_handler.py:261`). Response schemas (`ACTION_SCHEMA`, `HEAL_ACTION_SCHEMA`, `CURATION_SCHEMA`) are plain JSON Schema; each engine adapts them to its provider. Read a key with `api_key(caps, default_env)` (`common/llm_interface.py:33`): `capabilities.api_key` first, then the variable `capabilities.api_key_env` names. A Google key *file* in `capabilities.credentials_path` is loaded by `service_account_credentials` (`common/google_credentials.py:11`). Pass `request_timeout_s(caps)` to the SDK timeout so a hung request raises (wrapped as `E0801`).
+ - **Anything that installs packages at runtime:** go through `helper/environment.py` (`detect()`, `plan_install(env, specs)`); never hardcode `[sys.executable, "-m", "pip", ...]` — uv and pipx environments have no pip, and managed environments discard unmanaged installs. Users: `install_extras`, `_offer_engine_install`, `check_core`, `reinstall_guidance`. The module must stay stdlib-only, because `abort.py` imports it while the package may be failing to load.
+ - **A new CLI subcommand:** subclass `Command` in `helper/cli.py:41` and append to `commands` at `cli.py:592`; args models live alongside (e.g. `ExecuteArgs` at `cli.py:470`). Print through `safe_console()` (`helper/console.py`): a piped Windows stdout is cp1252 and crashes on emoji.
+ - **A new error code:** extend `Code` (`common/error.py:29`) and add an `ErrorSpec` to `ERROR_REGISTRY` (`error.py:188`); a site page that explains it goes in `_DOCS` beside it. Use the `E02xx` prefix only for element-not-found errors that should drive **fallback level 1** (matched by `fallback.advances`, `common/fallback.py:26`).
+ - **A new event subscriber:** subclass `EventSubscriber` (`events.py:87`) and subscribe via `EventManager.subscribe(subscriber_id, instance)` (`events.py:163`); implement `close()` if you hold files (`EventManager.shutdown` (`:184`) calls it).
+-- **A new config field:** extend `Config` (`common/config_handler.py:225`; defaults in `Config.__init__` (`:260`); partial updates via `deep_merge` (`:320`) in `ConfigHandler.update_config` (`:387`)). If it matters for API-driven sessions, also add it to `SessionConfig` (`common/expose_api.py:374`) and forward it in `create_session` (`:680`): `SessionConfig` is a closed allowlist, so a missing field is silently dropped. Caller-supplied values that could make the server read its own files or environment are refused in `_refuse_server_side_reads` (`expose_api.py:322`); add new refusals there. Values a keyword receives at run time go through `common/caller_policy.py` instead. Leave out CLI-only fields (`console`, `halt_duration`, `include`, `exclude`), per-session hardcoded ones (`save_captures`, `log_level`), server-computed paths, and `event_attributes_json`, a local file path (`common/eventSDK.py:28`) that a remote caller must never control.
++- **A new config field:** extend `Config` (`common/config_handler.py:226`; defaults in `Config.__init__` (`:260`); partial updates via `deep_merge` (`:320`) in `ConfigHandler.update_config` (`:387`)). If it matters for API-driven sessions, also add it to `SessionConfig` (`common/expose_api.py:374`) and forward it in `create_session` (`:680`): `SessionConfig` is a closed allowlist, so a missing field is silently dropped. Caller-supplied values that could make the server read its own files or environment are refused in `_refuse_server_side_reads` (`expose_api.py:322`); add new refusals there. Values a keyword receives at run time go through `common/caller_policy.py` instead. Leave out CLI-only fields (`console`, `halt_duration`, `include`, `exclude`), per-session hardcoded ones (`save_captures`, `log_level`), server-computed paths, and `event_attributes_json`, a local file path (`common/eventSDK.py:28`) that a remote caller must never control.
+ - **A new strategy:** subclass `LocatorStrategy` (`strategies.py:126`) and register `(cls, element_type, kwargs, priority)` in `StrategyFactory._registry` (`:751`). Implement `locate`, `check_elements(elements, visible, frame)` (one look, no waiting) and the static `supports`; override `can_assert(element)` only when it should sit out some locators. Vision strategies should also expose `locate_with_aoi`.
+ - **A new sample / template:** a directory under `optics_framework/samples/` with `config.yaml`, `test_cases/*.csv`, `modules/*.csv`, `test_data/`, surfaced via `optics init --template <dirname>`.
+ 
+@@ -267,7 +267,7 @@
+ `config.execution_output_path` (default `<project>/execution_output/`, or `cwd/execution_output` without a project; a remote-caller session's own temp folder) receives:
+ - `junit_output.xml` — built by `JUnitEventHandler` (`Junit_eventhandler.py:200`), written once by `flush()` (`:397`) from `close()` (`:414`). Each keyword's `<kw>` lists one `<lookup strategy time>` per locate strategy it ran: the seconds that strategy spent looking, found or not, added up by `timed` (`keyword_outcome.py:57`) and written by `_add_lookups` (`Junit_eventhandler.py:192`). A vision strategy with no engine configured gets no row.
+ - `logs.json` — when `config.json_log: true` (`_maybe_setup_junit`, `session_manager.py:40`).
+-- screenshots — `ActionKeyword._save_screenshot_if_available` (`:485`), AOI overlays (`_maybe_save_aoi_screenshot`, `:48`), annotated frames (`_save_annotated_for_result`, `:70`). Element boxes are in window coordinates and must be scaled with `utils.scale_bboxes_for_screenshot` (`common/utils.py:1396`) before drawing, or annotations skew on high-DPI displays. Gated by `Config.save_captures` (`config_handler.py:234`, default `True`; `optics serve` turns it off): `capture_output_dir` is then `None` and `_capture_screenshot_safe` skips the capture unless self-heal needs it.
++- screenshots — `ActionKeyword._save_screenshot_if_available` (`:485`), AOI overlays (`_maybe_save_aoi_screenshot`, `:48`), annotated frames (`_save_annotated_for_result`, `:70`). Element boxes are in window coordinates and must be scaled with `utils.scale_bboxes_for_screenshot` (`common/utils.py:1396`) before drawing, or annotations skew on high-DPI displays. Gated by `Config.save_captures` (`config_handler.py:235`, default `True`; `optics serve` turns it off): `capture_output_dir` is then `None` and `_capture_screenshot_safe` skips the capture unless self-heal needs it.
+ - `failed_steps_elements.json` — the screen elements each failed step left, in the MCP elements format (`TestRunner._save_failure_elements`, `test_runnner.py:688`), written once at the end of the run by `_write_failed_steps_elements` (`test_runnner.py:704`).
+ - the end-of-run screenshot + page source (`_capture_end_of_run_artifacts`, `test_runnner.py:741`).
+ - `<time>-failure_<test case>.jpg` + page source per failed test case (`TestRunner._capture_failure_artifacts`, `test_runnner.py:764`).
+diff --git a/optics_framework/common/agent_core.py b/optics_framework/common/agent_core.py
+index d829b7981cae93e17323713c448ff06604c17d57..681d5b57b81718c455716182fa4fd09f7d3c957c 100644
+--- a/optics_framework/common/agent_core.py
++++ b/optics_framework/common/agent_core.py
+@@ -731,15 +731,43 @@ def add(self, n: int, p: Prepared, secret: bool = False, hint: str = "") -> None
+                     values[name] = self._literal(value)
+             self._rows.append((n, call.keyword, runner_params(self.keywords.get(call.keyword), values)))
+ 
+-    def add_check(self, n: int, present: Sequence[str], absent: Sequence[str], snap: Snapshot) -> None:
+-        """Record a passed check as ``assert_presence``; what has no keyword form becomes a note."""
+-        items, notes = recordable_present(present, snap)
++    def add_check(
++        self, n: int, present: Sequence[str], absent: Sequence[str], snap: Snapshot, *, terminal: bool = False,
++    ) -> list[str]:
++        """Record a passed check as ``assert_presence``; return notes for checks that cannot be recorded.
++
++        A terminal check must round-trip through the existing locator-list grammar. Do not turn
++        literal pipes into extra targets or change the grammar for manually authored suites.
++        """
++        items, notes = recordable_present(present, snap, terminal=terminal)
+         if absent:
+             notes.append("absent checks are not recordable as keywords")
++        if terminal:
++            items = self._terminal_check_items(items, notes)
+         self._notes += [(n, note) for note in notes]
+         if items:
+             values = {"elements": self._literal("|".join(items)), "rule": "all"}
+-            self._rows.append((n, "assert_presence", runner_params(self.keywords.get("assert_presence"), values)))
++            tokens = runner_params(self.keywords.get("assert_presence"), values)
++            if terminal and utils.STORE_AS_PATTERN.match(tokens[0]):
++                tokens[0] = f"elements={tokens[0]}"
++            row = ("assert_presence", tokens)
++            if not terminal or not self._rows or self._rows[-1][1:] != row:
++                self._rows.append((n, *row))
++        return notes
++
++    @staticmethod
++    def _terminal_check_items(items: list[str], notes: list[str]) -> list[str]:
++        """Keep only locators that replay literally through the existing list grammar."""
++        safe = [item for item in items if utils.split_locators(item) == [item]]
++        if len(safe) != len(items):
++            notes.append("a goal locator contains an unsupported list separator")
++        items = [item for item in safe if "${" not in item]
++        if len(items) != len(safe):
++            notes.append("a goal locator contains variable syntax that cannot be safely replayed literally")
++        if items and utils.split_locators("|".join(items)) != items:
++            notes.append("the goal locators cannot be combined into a safe list")
++            items = []
++        return items
+ 
+     def keep(self, numbers: Collection[int]) -> None:
+         """Keep only the rows of steps ``numbers`` and the elements they still use."""
+diff --git a/optics_framework/common/config_handler.py b/optics_framework/common/config_handler.py
+index cf94437af00b7d542be58a48e15c36b6cc688193..758ad00df0cc76672d0428a0fc4c9b25b3d0bfcb 100644
+--- a/optics_framework/common/config_handler.py
++++ b/optics_framework/common/config_handler.py
+@@ -220,6 +220,7 @@ class NLAgentConfig(BaseModel):
+     vision: Literal["auto", "always", "never"] = "auto"
+     max_steps: int = Field(default=15, ge=1)
+     escalation_model: str = ""
++    assert_on_done: bool = False
+ 
+ 
+ class Config(BaseModel):
+diff --git a/optics_framework/common/nl_agent.py b/optics_framework/common/nl_agent.py
+index b0eb311f077c34da595f18e95e00aee1a31ec5ac..76ffbb5113c1efd9c87a9139ad966a244a5a8e72 100644
+--- a/optics_framework/common/nl_agent.py
++++ b/optics_framework/common/nl_agent.py
+@@ -254,6 +254,7 @@ class NaturalLanguageAgent:
+     curate_on_done: bool = False
+     vision: Vision = "auto"
+     escalation_llm: LLMInterface | None = None
++    assert_on_done: bool = False
+ 
+     def run(
+         self, instruction: str, on_step: StepCallback | None = None, should_abort: Callable[[], bool] | None = None,
+@@ -434,9 +435,10 @@ def _done(
+         a = d.action
+         state.turns.append(step)
+         unverified = snap is None or not (a.present or a.absent)
+-        missing = "" if unverified else self._look(state, a, record=False)[1]
++        ran, missing = (None, "") if unverified else self._look(state, a, record=False)
+         if not missing:
+             message = (d.thought or "Goal reached.") + (self._curate(instruction, state) if self.curate_on_done else "")
++            message += self._record_done(state, a, ran)
+             return self._result("done_unverified" if unverified else "done", state, message)
+         step.observation, step.outcome, step.verdict = f"DONE rejected: {missing}", "done rejected", "fail"
+         state.on_step(step)
+@@ -446,6 +448,18 @@ def _done(
+         state.notes.append(f"DONE rejected: {missing}; keep working or reply fail")
+         return None
+ 
++    def _record_done(self, state: _RunState, action: Action, ran: Step | None) -> str:
++        """Append an optional final presence check after curation and explain omissions."""
++        if not self.assert_on_done:
++            return ""
++        if ran is None or not ran.ok or ran.after is None:
++            return " No final Assert Presence was recorded: the goal was not verified."
++        if state.session.recorder.add_check(
++            len(state.session.steps) + 1, action.present, action.absent, ran.after, terminal=True,
++        ):
++            return " Some goal checks could not be saved as Assert Presence; add them manually."
++        return ""
++
+     @staticmethod
+     def _look(state: _RunState, a: Action, record: bool = True) -> tuple[Step | None, str]:
+         """The check of ``a``'s expectations and what it did not meet, or None and why it could not look."""
+diff --git a/optics_framework/common/screen_snapshot.py b/optics_framework/common/screen_snapshot.py
+index b34c3142f3cc3e21446508d696f1e226a5f78a7d..baeaf11ca5aab5ed252ab4d5c26d7a5f48e87e8b 100644
+--- a/optics_framework/common/screen_snapshot.py
++++ b/optics_framework/common/screen_snapshot.py
+@@ -626,15 +626,17 @@ def _holds_secret(row: Row) -> bool:
+     return row.secret and "input" in row.act
+ 
+ 
+-def _saved_rungs(row: Row, rungs: list[str]) -> list[str]:
++def _saved_rungs(row: Row, rungs: list[str], *, terminal: bool = False) -> list[str]:
+     """``rungs`` with a stable one first, then the row's name as a text rung unless it is a secret input's own label."""
+     rungs = list(rungs)
+     stable = next((r for r in rungs[1:] if loc_stable(r)), None) if rungs and not loc_stable(rungs[0]) else None
+     if stable:
+         rungs.remove(stable)
+         rungs.insert(0, stable)
+-    if row.name and not (row.name == row.label and _holds_secret(row)) and _text_rung(row.name) not in rungs:
+-        rungs.append(_text_rung(row.name))
++    if row.name and not (row.name == row.label and _holds_secret(row)):
++        text = _text_rung(row.name, terminal=terminal)
++        if text not in rungs:
++            rungs.append(text)
+     return rungs
+ 
+ 
+@@ -695,37 +697,42 @@ def is_secret(row: Row | None, snap: Snapshot | None, raw: str = "") -> bool:
+     return (row is not None and row.secret) or "SecureTextField" in raw or _names_secret(raw)
+ 
+ 
+-def _text_rung(label: str) -> str:
++def _text_rung(label: str, *, terminal: bool = False) -> str:
++    if terminal and label.lower().startswith(("text=", utils.TEXT_ONLY_PREFIX)):
++        # Keep reserved text prefixes in the label from becoming replay directives.
++        return f"text={label}"
+     return label if utils.determine_element_type(label) == "Text" else f"text={label}"
+ 
+ 
+-def recordable_present(present: Sequence[str], snap: Snapshot) -> tuple[list[str], list[str]]:
++def recordable_present(
++    present: Sequence[str], snap: Snapshot, *, terminal: bool = False,
++) -> tuple[list[str], list[str]]:
+     """``present`` items as ``assert_presence`` elements, and notes for the items left out."""
+     items: list[str] = []
+     notes: list[str] = []
+     for item in (raw.strip() for raw in present):
+         if item:
+-            element, note = _recordable(item, snap)
++            element, note = _recordable(item, snap, terminal=terminal)
+             items += [element] if element else []
+             notes += [note] if note else []
+     return items, notes
+ 
+ 
+-def _recordable(item: str, snap: Snapshot) -> tuple[str, str]:
++def _recordable(item: str, snap: Snapshot, *, terminal: bool = False) -> tuple[str, str]:
+     """One ``present`` item as an element, or the note on why it is left out."""
+     if REF_RE.match(item):
+         row = snap.row(item)
+-        rungs = _saved_rungs(row, _locator_rungs(row, snap)) if row is not None else []
++        rungs = _saved_rungs(row, _locator_rungs(row, snap), terminal=terminal) if row is not None else []
+         if rungs:
+             return rungs[0], ""
+         why = "is not on the screen" if row is None else "has no locator or text"
+         return "", f"{item} {why}, so it was not recorded"
+-    if utils.determine_element_type(item) != "Text":
++    if utils.determine_element_type(item) not in (("Text", "Class") if terminal else ("Text",)):
+         return item, ""
+     text = fold(item.removeprefix("text="))
+     row = next((r for r in snap.all_rows if r.label and fold(r.label) == text), None)
+     if row is not None:
+-        return _text_rung(row.label), ""
++        return _text_rung(row.label, terminal=terminal), ""
+     return "", f'"{item}" is not the whole text of a row, so it was not recorded'
+ 
+ 
+diff --git a/optics_framework/config_usage.md b/optics_framework/config_usage.md
+index 6f6b3ea511bbcabb93690219b10a17f9d44b9662..b5d1daa483bf191e722083b6a9740edb8e0c5809 100644
+--- a/optics_framework/config_usage.md
++++ b/optics_framework/config_usage.md
+@@ -278,6 +278,13 @@ halt_duration: 0.1  # 100ms pause between actions
+ ocr_while_waiting: true  # on by default; set to false to turn off
+ ```
+ 
++### nl_agent.assert_on_done
++- What it does: In `optics live`, append a final `Assert Presence` to a verified natural-language recording, after step curation. It is off by default. Only goal checks that can be represented by existing presence locators are recorded; the run reports when other checks need to be added manually (for example, absence checks or literal text containing an unsupported `|` separator).
++```yaml
++nl_agent:
++  assert_on_done: true
++```
++
+ ### project_path
+ - What it does: Root directory for test project files.
+ ```bash
+diff --git a/optics_framework/helper/live.py b/optics_framework/helper/live.py
+index 7ab0b4deb1ed6d48d57d525db4df407ac8e077c0..7dc4cf22b5dbfa1de1b992c00d0d13716f4756ea 100644
+--- a/optics_framework/helper/live.py
++++ b/optics_framework/helper/live.py
+@@ -1221,6 +1221,7 @@ def _get_nl_agent(self) -> NaturalLanguageAgent:
+             pagesource_provider=self.page_source,
+             max_steps=settings.max_steps,
+             curate_on_done=True,
++            assert_on_done=settings.assert_on_done,
+             vision=settings.vision,
+             escalation_llm=self._escalation_llm(llm, settings.escalation_model),
+         )
+diff --git a/tests/integration/test_playwright_journey.py b/tests/integration/test_playwright_journey.py
+index 6def5a95e1bd1ee7ae6bdc853a75bb75da1842ef..79c647546d6397796bf0a103a0e86346616d8a28 100644
+--- a/tests/integration/test_playwright_journey.py
++++ b/tests/integration/test_playwright_journey.py
+@@ -1459,6 +1459,51 @@ async def test_mcp_reads_the_session_logs_without_the_typed_password():
+     assert {(r["level"], r["message"]) for r in resource} >= {("warning", "cart is almost full"), ("error", "checkout failed")}
+     assert all(r["level"] in ("warning", "error") for r in resource)
+ 
++@pytest.mark.parametrize(
++    "label,goal,recorded,missing",
++    [
++        ("Receipt ready", "Receipt ready", "Receipt ready", "Order pending"),
++        ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt", "Order pending"),
++        ("text=receipt", "text=text=receipt", "text=text=receipt", "receipt"),
++        ("text_only:Receipt", "text_only:Receipt", "text=text_only:Receipt", "Receipt"),
++        ("XCUITest passed", "XCUITest passed", "text=XCUITest passed", "Order pending"),
++    ],
++)
++def test_live_verified_goal_is_saved_and_checked_on_replay(tmp_path, label, goal, recorded, missing):
++    from optics_framework.common.base_factory import InstanceFallback
++    from optics_framework.common.llm_interface import LLMInterface
++    from optics_framework.helper.live import LiveController, NLRunStatus
++
++    class DoneModel(LLMInterface):
++        def generate(self, prompt, images=None, system=None, response_schema=None, *, temperature=None):
++            return json.dumps({"action": "done", "expect_present": [goal]})
++
++    page = tmp_path / "receipt.html"
++    page.write_text(f"<button>{escape(label)}</button>", encoding="utf-8")
++    (tmp_path / "config.yaml").write_text(CONFIG + "nl_agent:\n  assert_on_done: true\n", encoding="utf-8")
++    controller = LiveController(str(tmp_path))
++    controller.session.optics.get_llm = lambda: InstanceFallback([DoneModel()])
++    try:
++        assert controller.run_keyword(f"Launch App {page.as_uri()}").status.value == "PASS"
++        summary = controller.run_natural_language("Check the receipt", on_step=lambda step: None)
++        assert summary.status is NLRunStatus.PASS
++        saved = controller.save("Receipt", "Journey")
++        assert controller.run_keyword("Close And Terminate App").status.value == "PASS"
++    finally:
++        controller.teardown()
++
++    modules = pathlib.Path(saved.modules_path).read_text(encoding="utf-8")
++    assert f"Journey,Assert Presence,{recorded},rule=all" in modules
++    assert run_project(str(tmp_path), use_printer=False) is True
++
++    page.write_text(f"<button>{escape(missing)}</button>", encoding="utf-8")
++    assert run_project(str(tmp_path), use_printer=False) is False
++    output_dir = tmp_path / "execution_output"
++    screenshots = list(output_dir.glob("*-failure_*.jpg"))
++    sources = list(output_dir.glob("*-failure_*.html"))
++    assert any(path.stat().st_size > 0 for path in screenshots)
++    assert any(f"<button>{escape(missing)}</button>" in path.read_text(encoding="utf-8") for path in sources)
++
+ 
+ def _scroll_page(tmp_path, container):
+     content = '<div id="target" style="width:2000px;height:2000px">Content</div>'
+diff --git a/tests/units/common/test_nl_agent.py b/tests/units/common/test_nl_agent.py
+index 795044fc321bc838a812392270ae7e3a0906ce11..cee2942324c41e6f38c7ed78432b2180b1bab728 100644
+--- a/tests/units/common/test_nl_agent.py
++++ b/tests/units/common/test_nl_agent.py
+@@ -1,6 +1,9 @@
+ import pytest
+ 
++from optics_framework.api.verifier import Verifier
++from optics_framework.common.config_handler import NLAgentConfig
+ from optics_framework.common.error import Code, OpticsError
++from optics_framework.common.nl_agent import NaturalLanguageAgent
+ from optics_framework.engines.llm_models import gemini
+ 
+ 
+@@ -12,3 +15,145 @@ def test_instantiation_without_extra_raises_e0601(self, monkeypatch):
+             gemini.GeminiLLM({"capabilities": {}})
+         assert exc_info.value.code == Code.E0601
+         assert "optics-framework[gemini]" in exc_info.value.message
++
++
++class _ScriptedModel:
++    def __init__(self, *replies):
++        self.replies = iter(replies)
++
++    def generate_json(self, *args, **kwargs):
++        return next(self.replies)
++
++
++def _run_agent(replies, labels, **settings):
++    rows = [
++        {"text": label, "bounds": [0, i * 40, 120, i * 40 + 30], "act": ["tap"],
++         "extra": {"class": "Text"}, "ocr": True, "ocr_index": 0}
++        for i, label in enumerate(labels or [])
++    ]
++    agent = NaturalLanguageAgent(
++        _ScriptedModel(*replies), lambda: b"", lambda png: rows if labels is not None else None,
++        lambda keyword, params: (True, None), {"assert_presence": Verifier.assert_presence},
++        vision="never", **settings,
++    )
++    return agent.run("Check the result")
++
++
++def _decision(action, *labels):
++    return {"action": action, "expect_present": list(labels)}
++
++
++@pytest.mark.parametrize("enabled", [False, True])
++def test_verified_done_records_presence_only_when_enabled(enabled):
++    result = _run_agent([_decision("done", "Receipt ready", "Order saved")],
++                        ["Receipt ready", "Order saved"], assert_on_done=enabled)
++
++    assert NLAgentConfig().assert_on_done is False
++    assert result.status == "done"
++    assert result.successful_steps == (
++        [("assert_presence", ["Receipt ready|Order saved", "rule=all"])] if enabled else []
++    )
++
++
++def test_terminal_assertion_is_appended_after_curation():
++    result = _run_agent(
++        [_decision("check", "Receipt ready"), _decision("check", "Order saved"),
++         _decision("done", "Order saved"), {"keep": [1]}],
++        ["Receipt ready", "Order saved"], assert_on_done=True, curate_on_done=True,
++    )
++
++    assert result.status == "done"
++    assert result.successful_steps == [
++        ("assert_presence", ["Receipt ready", "rule=all"]),
++        ("assert_presence", ["Order saved", "rule=all"]),
++    ]
++
++
++@pytest.mark.parametrize(
++    "label,goal,recorded",
++    [
++        ("store_as=receipt", "store_as=receipt", "elements=store_as=receipt"),
++        ("store_as = receipt", "store_as = receipt", "elements=store_as = receipt"),
++        ("store_as=", "store_as=", "elements=store_as="),
++        ("text=receipt", "text=text=receipt", "text=text=receipt"),
++        ("TEXT=Receipt", "text=TEXT=Receipt", "text=TEXT=Receipt"),
++        ("text=text=receipt", "text=text=text=receipt", "text=text=text=receipt"),
++        ("text_only:Receipt", "text_only:Receipt", "text=text_only:Receipt"),
++        ("TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt", "text=TEXT_ONLY:Receipt"),
++        ("text_only: text_only:receipt", "text_only: text_only:receipt", "text=text_only: text_only:receipt"),
++        ("text=receipt", "e1", "text=text=receipt"),
++        ("TEXT=Receipt", "e1", "text=TEXT=Receipt"),
++        ("text_only:Receipt", "e1", "text=text_only:Receipt"),
++        ("TEXT_ONLY:Receipt", "e1", "text=TEXT_ONLY:Receipt"),
++        ("Receipt ready", "e1", "Receipt ready"),
++        ("XCUITest passed", "XCUITest passed", "text=XCUITest passed"),
++        ("android.ready", "android.ready", "text=android.ready"),
++        ("XCUITest passed", "xcuitest passed", "text=XCUITest passed"),
++    ],
++)
++def test_terminal_assertion_preserves_literal_keyword_syntax(label, goal, recorded):
++    result = _run_agent([_decision("done", goal, "Order saved")], [label, "Order saved"], assert_on_done=True)
++
++    assert result.status == "done"
++    assert result.successful_steps == [("assert_presence", [f"{recorded}|Order saved", "rule=all"])]
++
++
++def test_terminal_assertion_does_not_duplicate_last_check():
++    result = _run_agent(
++        [_decision("check", "Receipt ready"), _decision("done", "Receipt ready")],
++        ["Receipt ready"], assert_on_done=True,
++    )
++
++    assert result.status == "done"
++    assert result.successful_steps == [("assert_presence", ["Receipt ready", "rule=all"])]
++
++
++@pytest.mark.parametrize(
++    "reply,labels,recorded",
++    [
++        (_decision("done", "Receipt"), ["Receipt ready"], []),
++        (_decision("done", "XCUITest"), ["XCUITest passed"], []),
++        (_decision("done", "A|B"), ["A|B"], []),
++        ({"action": "done", "expect_absent": ["Loading"]}, ["Receipt ready"], []),
++        *[
++            (_decision("done", label), [label], [])
++            for label in ("${total}", "Receipt ${total}", "${total}", "rule=${total}", "${}", "${unclosed", "${unknown}")
++        ],
++        (_decision("done", "Receipt ready", "${total}"), ["Receipt ready", "${total}"],
++         [("assert_presence", ["Receipt ready", "rule=all"])]),
++    ],
++)
++def test_unrepresentable_goal_checks_are_not_silently_saved(reply, labels, recorded):
++    result = _run_agent([reply], labels, assert_on_done=True, elements=lambda: {"total": ["wrong"]})
++
++    assert result.status == "done"
++    assert result.successful_steps == recorded
++    assert "add them manually" in result.message
++
++
++def test_nonterminal_check_keeps_existing_variable_recording():
++    result = _run_agent(
++        [_decision("check", "${total}"), _decision("done", "${total}")],
++        ["${total}"], assert_on_done=False, elements=lambda: {"total": ["wrong"]},
++    )
++
++    assert result.status == "done"
++    assert result.successful_steps == [("assert_presence", ["${total}", "rule=all"])]
++
++
++def test_missing_goal_does_not_add_assertion(fake_time):
++    result = _run_agent(
++        [_decision("done", "Receipt ready"), _decision("done", "Receipt ready")],
++        ["Order pending"], assert_on_done=True,
++    )
++
++    assert result.status == "failed"
++    assert result.successful_steps == []
++
++
++def test_unreadable_goal_is_not_recorded_as_an_assertion():
++    result = _run_agent([_decision("done", "Receipt ready")], None, assert_on_done=True)
++
++    assert result.status == "done_unverified"
++    assert result.successful_steps == []
++    assert "No final Assert Presence was recorded" in result.message
