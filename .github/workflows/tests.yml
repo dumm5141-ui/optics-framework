@@ -24,28 +24,28 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 83e8b14ad304e403e783d0bd96024673fc3ce013
+          ref: f8d314dc71e5ec76c12d04af2d0f4cb797548a3d
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          ref: 0f124563436639659dec20a7d0a2c0ad2f82542f
           path: candidate
           persist-credentials: false
       - name: Apply and verify exact staged candidate
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c1d6737cea1f8eeaffa36471ab4829d35768fbf4
-          test "$(git -C ../patch-source rev-parse HEAD)" = 83e8b14ad304e403e783d0bd96024673fc3ce013
+          test "$(git rev-parse HEAD)" = 0f124563436639659dec20a7d0a2c0ad2f82542f
+          test "$(git -C ../patch-source rev-parse HEAD)" = f8d314dc71e5ec76c12d04af2d0f4cb797548a3d
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-c1d6737-reconciled-assertion.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 9c488a545ce8acf7af8d69d09bf778e64ab4258f
+          git -C ../patch-source show HEAD:drafts/329-0f12456-reconciled-assertion.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 8e54306842e3ba662b1b3f286c05d10f8db3ad99
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
+          test "$(git write-tree)" = 470c1c88bb97c17b6936702cc19c9541bf0aa790
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -94,14 +94,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 83e8b14ad304e403e783d0bd96024673fc3ce013
+          ref: f8d314dc71e5ec76c12d04af2d0f4cb797548a3d
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: c1d6737cea1f8eeaffa36471ab4829d35768fbf4
+          ref: 0f124563436639659dec20a7d0a2c0ad2f82542f
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -109,14 +109,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c1d6737cea1f8eeaffa36471ab4829d35768fbf4
-          test "$(git -C ../patch-source rev-parse HEAD)" = 83e8b14ad304e403e783d0bd96024673fc3ce013
+          test "$(git rev-parse HEAD)" = 0f124563436639659dec20a7d0a2c0ad2f82542f
+          test "$(git -C ../patch-source rev-parse HEAD)" = f8d314dc71e5ec76c12d04af2d0f4cb797548a3d
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-c1d6737-reconciled-assertion.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 9c488a545ce8acf7af8d69d09bf778e64ab4258f
+          git -C ../patch-source show HEAD:drafts/329-0f12456-reconciled-assertion.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 8e54306842e3ba662b1b3f286c05d10f8db3ad99
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
+          test "$(git write-tree)" = 470c1c88bb97c17b6936702cc19c9541bf0aa790
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -140,4 +140,4 @@ jobs:
           test -s "$RUNNER_TEMP/changed-files"
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
           git diff --exit-code
-          test "$(git write-tree)" = dac18a75d835cfc76e4c22992848a02516e9d169
+          test "$(git write-tree)" = 470c1c88bb97c17b6936702cc19c9541bf0aa790
