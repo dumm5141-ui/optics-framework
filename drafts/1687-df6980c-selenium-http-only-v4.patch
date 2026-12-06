@@ -1,0 +1,278 @@
+diff --git a/optics_framework/engines/drivers/_webdriver_errors.py b/optics_framework/engines/drivers/_webdriver_errors.py
+new file mode 100644
+--- /dev/null
++++ b/optics_framework/engines/drivers/_webdriver_errors.py
+@@ -0,0 +1,83 @@
++"""WebDriver protocol error classification for Selenium."""
++import json
++from typing import Any
++
++from selenium.common.exceptions import InvalidSessionIdException, WebDriverException
++from selenium.webdriver.remote.errorhandler import ErrorHandler
++
++_JSON_WIRE_NO_SUCH_DRIVER = 6
++_JSON_WIRE_UNKNOWN_ERROR = 13
++
++
++def raise_for_failed_http_response(response: dict[str, Any]) -> None:
++    """Do not let a malformed failed HTTP reply become a WebDriver command result."""
++    status = response.get("status")
++    if not isinstance(status, int) or status < 400:
++        return
++    body = _response_body(response)
++    value = body.get("value") if body is not None else None
++    if (
++        body is not None and len(body) > 1 and isinstance(value, dict)
++        and isinstance(value.get("error"), str) and value["error"]
++    ):
++        # Selenium unwraps a W3C error only when "value" is the sole key. Some hubs include legacy metadata.
++        response = {**response, "value": json.dumps({"value": value})}
++    try:
++        ErrorHandler().check_response(response)
++    except WebDriverException as error:
++        if type(error) is WebDriverException and _names_no_session(body):
++            raise InvalidSessionIdException(msg=error.msg, stacktrace=error.stacktrace) from error
++        raise
++    except (KeyError, AttributeError, TypeError):
++        pass
++    error_type = InvalidSessionIdException if _names_no_session(body) else WebDriverException
++    raise error_type(msg=f"The server answered HTTP {status}: {str(response.get('value'))[:300]}")
++
++
++def _response_body(response: dict[str, Any]) -> dict[str, Any] | None:
++    try:
++        body = json.loads(response.get("value") or "")
++    except (TypeError, ValueError):
++        return None
++    return body if isinstance(body, dict) else None
++
++
++def _names_no_session(body: dict[str, Any] | None) -> bool:
++    """Recognize JSON Wire NoSuchDriver or an unnamed JSON Wire error without a session."""
++    if body is None:
++        return False
++    value = body.get("value")
++    if isinstance(value, dict) and value.get("error"):
++        return False  # An explicit W3C error takes precedence over a legacy sessionId.
++    code = body.get("status")
++    if code == _JSON_WIRE_NO_SUCH_DRIVER:
++        return True
++    return code in (None, _JSON_WIRE_UNKNOWN_ERROR) and "sessionId" in body and not body["sessionId"]
++
++
++class HttpStatusErrorHandler(ErrorHandler):
++    """Selenium's handler with the same failed-HTTP protection as Appium."""
++
++    def check_response(self, response: dict[str, Any]) -> None:
++        raise_for_failed_http_response(response)
++        # A hub may transport a legacy JSON Wire failure in an HTTP 200 reply.
++        # RemoteConnection returns its decoded body directly, not an HTTP-status envelope.
++        status = response.get("status")
++        if status not in (_JSON_WIRE_NO_SUCH_DRIVER, _JSON_WIRE_UNKNOWN_ERROR):
++            super().check_response(response)
++            return
++        value = response.get("value")
++        if isinstance(value, dict) and isinstance(value.get("error"), str) and value["error"]:
++            # Preserve an explicit W3C error when legacy metadata accompanies it.
++            super().check_response({**response, "value": json.dumps({"value": value})})
++            return
++        error_type = InvalidSessionIdException if _names_no_session(response) else WebDriverException
++        try:
++            super().check_response(response)
++        except WebDriverException as error:
++            if type(error) is WebDriverException and error_type is InvalidSessionIdException:
++                raise InvalidSessionIdException(msg=error.msg, screen=error.screen, stacktrace=error.stacktrace) from error
++            raise
++        except (KeyError, AttributeError, TypeError):
++            pass
++        raise error_type("The WebDriver server returned a malformed JSON Wire failure.")
+diff --git a/tests/units/engines/drivers/test_webdriver_http_errors.py b/tests/units/engines/drivers/test_webdriver_http_errors.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/engines/drivers/test_webdriver_http_errors.py
+@@ -0,0 +1,88 @@
++"""Failed HTTP replies must never return a command result or disguise a lost session."""
++import json
++
++import pytest
++from selenium.common.exceptions import (
++    InvalidArgumentException, InvalidSessionIdException, NoSuchElementException, WebDriverException,
++)
++
++from optics_framework.engines.drivers._webdriver_errors import HttpStatusErrorHandler
++
++
++@pytest.mark.parametrize(("body", "expected"), [
++    pytest.param({"status": 6, "sessionId": "old", "value": 23}, InvalidSessionIdException, id="scalar NoSuchDriver"),
++    pytest.param({"status": 13, "sessionId": "", "value": [1]}, InvalidSessionIdException, id="list unnamed session"),
++    pytest.param({"status": 13, "sessionId": "live", "value": [1]}, WebDriverException, id="list named session"),
++    pytest.param({"error": "gateway"}, WebDriverException, id="one-key gateway"),
++    pytest.param({"value": [1]}, WebDriverException, id="malformed W3C value"),
++    pytest.param({"status": 6, "sessionId": "", "value": {"error": "unknown error", "message": "refused"}},
++                 WebDriverException, id="explicit W3C error takes precedence"),
++])
++def test_malformed_http_errors_keep_the_session_classification(body, expected):
++    with pytest.raises(expected) as caught:
++        HttpStatusErrorHandler().check_response({"status": 500, "value": json.dumps(body)})
++    assert type(caught.value) is expected
++
++
++@pytest.mark.parametrize(("metadata", "error", "expected"), [
++    pytest.param({"sessionId": ""}, "invalid session id", InvalidSessionIdException, id="W3C loss with sessionId"),
++    pytest.param({"sessionId": "", "status": 13}, "invalid session id", InvalidSessionIdException,
++                 id="W3C loss with legacy status"),
++    pytest.param({"sessionId": "", "status": 6}, "no such element", NoSuchElementException,
++                 id="W3C element miss with legacy status"),
++    pytest.param({"sessionId": ""}, "invalid argument", InvalidArgumentException,
++                 id="W3C bad argument with sessionId"),
++    pytest.param({"sessionId": "", "status": 6}, "unknown error", WebDriverException,
++                 id="W3C command refusal with legacy status"),
++    pytest.param({}, "invalid session id", InvalidSessionIdException, id="ordinary W3C loss"),
++    pytest.param({}, "no such element", NoSuchElementException, id="ordinary W3C element miss"),
++])
++def test_explicit_w3c_errors_keep_their_type_message_and_stacktrace(metadata, error, expected):
++    body = {**metadata, "value": {"error": error, "message": "server reason", "stacktrace": "first\nsecond"}}
++    with pytest.raises(expected, match="server reason") as caught:
++        HttpStatusErrorHandler().check_response({"status": 404, "value": json.dumps(body)})
++    assert type(caught.value) is expected
++    assert caught.value.stacktrace == ["first", "second"]
++
++@pytest.mark.parametrize(("body", "expected"), [
++    pytest.param({"status": 6, "sessionId": "old", "value": {"message": "gone"}}, InvalidSessionIdException,
++                 id="direct NoSuchDriver"),
++    pytest.param({"status": 13, "sessionId": "", "value": {"message": "gone"}}, InvalidSessionIdException,
++                 id="direct unnamed session"),
++    pytest.param({"status": 6, "sessionId": "old"}, InvalidSessionIdException, id="direct missing value"),
++    pytest.param({"status": 13, "sessionId": "live", "value": {"message": "refused"}}, WebDriverException,
++                 id="direct named session refusal"),
++    pytest.param({"status": 7, "sessionId": "live", "value": {"message": "missing"}}, NoSuchElementException,
++                 id="direct missing element"),
++])
++def test_direct_json_wire_failures_preserve_session_classification(body, expected):
++    with pytest.raises(expected) as caught:
++        HttpStatusErrorHandler().check_response(body)
++    assert type(caught.value) is expected
++
++
++@pytest.mark.parametrize("body", [
++    pytest.param({"value": {"title": "Example"}}, id="W3C success"),
++    pytest.param({"status": 0, "sessionId": "live", "value": "ok"}, id="JSON Wire success"),
++    pytest.param({"value": None}, id="empty success"),
++])
++def test_successful_responses_are_not_changed(body):
++    before = json.dumps(body, sort_keys=True)
++    HttpStatusErrorHandler().check_response(body)
++    assert json.dumps(body, sort_keys=True) == before
++
++
++@pytest.mark.parametrize(("response", "expected"), [
++    pytest.param({"status": 6, "sessionId": "", "value": {"error": "no such element", "message": "missing"}},
++                 NoSuchElementException, id="direct mixed element miss"),
++    pytest.param({"status": 13, "sessionId": "old", "value": {"error": "invalid session id", "message": "gone"}},
++                 InvalidSessionIdException, id="direct mixed session loss"),
++    pytest.param({"status": 13, "sessionId": "live", "value": [1]}, WebDriverException, id="direct malformed list"),
++    pytest.param({"status": 13, "sessionId": "live"}, WebDriverException, id="direct malformed missing value"),
++    pytest.param({"status": 6, "sessionId": "", "value": {"error": "unknown error", "message": "refused"}},
++                 WebDriverException, id="direct mixed command refusal"),
++])
++def test_direct_mixed_and_malformed(response, expected):
++    with pytest.raises(expected) as caught:
++        HttpStatusErrorHandler().check_response(response)
++    assert type(caught.value) is expected
+diff --git a/optics_framework/engines/drivers/selenium.py b/optics_framework/engines/drivers/selenium.py
+--- a/optics_framework/engines/drivers/selenium.py
++++ b/optics_framework/engines/drivers/selenium.py
+@@ -11,6 +11,7 @@
+ from optics_framework.common.session_liveness import is_webdriver_server_unreachable
+ from optics_framework.common.logging_config import internal_logger, redact_secret_values
+ from optics_framework.common.eventSDK import EventSDK
++from optics_framework.engines.drivers._webdriver_errors import HttpStatusErrorHandler
+ from optics_framework.common.error import Code, OpticsError
+ 
+ 
+@@ -73,6 +74,7 @@
+                 command_executor=self.selenium_server_url,
+                 options=options
+             )
++            self.driver.error_handler = HttpStatusErrorHandler()
+             if event_name:
+                 internal_logger.debug(
+                     f"Starting Selenium session with event: {event_name}")
+diff --git a/tests/units/engines/drivers/test_selenium_http_hub.py b/tests/units/engines/drivers/test_selenium_http_hub.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/engines/drivers/test_selenium_http_hub.py
+@@ -0,0 +1,73 @@
++"""Selenium's transport must distinguish dropped sessions from refused commands."""
++import json
++import threading
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from unittest.mock import MagicMock
++
++import pytest
++from selenium.common.exceptions import InvalidSessionIdException, NoSuchElementException, WebDriverException
++
++from optics_framework.engines.drivers.selenium import SeleniumDriver
++
++
++@pytest.fixture
++def selenium_hub():
++    def run(reply):
++        class Hub(BaseHTTPRequestHandler):
++            def respond(self):
++                self.rfile.read(int(self.headers.get("Content-Length") or 0))
++                if self.command == "POST" and self.path == "/session":
++                    status, body = 200, {"value": {"sessionId": "s1", "capabilities": {"browserName": "chrome"}}}
++                elif self.command == "GET" and self.path == "/session/s1/window/rect":
++                    status, body = reply
++                else:
++                    status, body = 200, {"value": None}
++                payload = json.dumps(body).encode()
++                self.send_response(status)
++                self.send_header("Content-Type", "application/json")
++                self.send_header("Content-Length", str(len(payload)))
++                self.end_headers()
++                self.wfile.write(payload)
++
++            do_GET = do_POST = do_DELETE = respond
++
++        return ThreadingHTTPServer(("127.0.0.1", 0), Hub)
++
++    return run
++
++
++@pytest.mark.parametrize(("reply", "expected", "lost"), [
++    pytest.param((404, {"status": 13, "sessionId": "", "value": {"message": "gone"}}),
++                 InvalidSessionIdException, True, id="HTTP 404 unnamed session"),
++    pytest.param((404, {"status": 6, "sessionId": "s1", "value": {"message": "gone"}}),
++                 InvalidSessionIdException, True, id="HTTP 404 NoSuchDriver"),
++    pytest.param((200, {"status": 6, "sessionId": "s1", "value": {"message": "gone"}}),
++                 InvalidSessionIdException, True, id="HTTP 200 NoSuchDriver"),
++    pytest.param((200, {"status": 13, "sessionId": "", "value": {"message": "gone"}}),
++                 InvalidSessionIdException, True, id="HTTP 200 unnamed session"),
++    pytest.param((502, {"error": "gateway"}), WebDriverException, False, id="gateway refusal"),
++    pytest.param((404, {"status": 7, "sessionId": "", "value": {"message": "missing"}}),
++                 NoSuchElementException, False, id="legacy element miss"),
++    pytest.param((500, {"status": 6, "sessionId": "", "value": {"error": "unknown error", "message": "refused"}}),
++                 WebDriverException, False, id="mixed explicit refusal"),
++])
++def test_selenium_hub_classifies_failures(selenium_hub, reply, expected, lost):
++    with selenium_hub(reply) as server:
++        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
++        thread.start()
++        driver = SeleniumDriver(
++            config={"url": f"http://127.0.0.1:{server.server_port}", "capabilities": {"browserName": "chrome"}},
++            event_sdk=MagicMock(),
++        )
++        try:
++            driver.start_session()
++            with pytest.raises(expected) as raised:
++                driver.keep_alive()
++            assert type(raised.value) is expected
++            assert driver.is_dead_session_error(raised.value) is lost
++            if not lost:
++                driver.go_back()
++        finally:
++            driver.terminate()
++            server.shutdown()
++            thread.join()
