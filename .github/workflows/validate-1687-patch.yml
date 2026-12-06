@@ -1,0 +1,297 @@
+name: "Optics 1687 Selenium v6 native validation (fork only)"
+
+on:
+  pull_request:
+    branches: [oss-tracking]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/1687-patch-native-2166912'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - name: Retrieve pinned draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: 7721342663c7be688ba5ffb0df0c93e6731b8f89
+          path: patch-source
+          persist-credentials: false
+      - name: Retrieve pinned upstream feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and stage exact patch without committing
+        run: |
+          set -euo pipefail
+          patch=../patch-source/drafts/1687-df6980c-selenium-http-only-v6.patch
+          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          test "$(git hash-object "$patch")" = 70652d6a49d918fec47fab296ba54e3c779e185d
+          git apply --check "$patch"
+          git apply --index "$patch"
+          git diff --cached --check
+          git diff --cached --stat
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned pre-commit
+        run: |
+          eval "$(python scripts/lock_pins.py)"
+          pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
+      - name: Run upstream pre-commit hooks on staged candidate
+        env:
+          SONAR_LINT_BASE: HEAD
+        run: |
+          set -euo pipefail
+          git diff --cached --name-only -z | xargs -0 pre-commit run --files
+          git diff --exit-code
+      - name: Install Poetry and native test dependencies
+        env:
+          POETRY_INSTALLER_ONLY_BINARY: ':all:'
+        run: |
+          pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry run pip install --only-binary=:all: robotframework==7.5.1
+      - name: Install Chromium as in upstream CI
+        run: poetry run playwright install --with-deps chromium
+      - name: Run focused native regression tests
+        run: |
+          poetry run pytest -c pytest.toml --no-cov -q \
+            tests/units/engines/drivers/test_webdriver_http_errors.py \
+            tests/units/engines/drivers/test_selenium_http_hub.py \
+            tests/units/engines/drivers/test_appium_dropped_session.py
+      - name: Run supplemental compatibility matrix against native Selenium
+        run: |
+          set -euo pipefail
+          matrix=../patch-source/drafts/1687-selenium-v5-compatibility-matrix.py
+          test "$(git hash-object "$matrix")" = 5d49e9637cc9b1a6cbf49327075717729b243595
+          target=tests/units/engines/drivers/test_selenium_1687_compatibility_matrix.py
+          test ! -e "$target"
+          trap 'rm -f "$target"' EXIT
+          cp "$matrix" "$target"
+          poetry run pytest -c pytest.toml --no-cov -q "$target"
+      - name: Run upstream pytest command
+        run: poetry run pytest -c pytest.toml --no-cov -q
+
+  validate-builder:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/1687-patch-native-2166912'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - name: Retrieve pinned draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: f61913d06718eb8b2704c72e44248b17a3bb79c4
+          path: patch-source
+          persist-credentials: false
+      - name: Retrieve pinned upstream feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and stage exact patch without committing
+        run: |
+          set -euo pipefail
+          patch=../patch-source/drafts/1698-df6980c-builder-discovery.patch
+          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          test "$(git hash-object "$patch")" = dfd6c1db68f1774b2f1860152588b32bce488381
+          git apply --check "$patch"
+          git apply --index "$patch"
+          git diff --cached --check
+          git diff --cached --stat
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned pre-commit
+        run: |
+          eval "$(python scripts/lock_pins.py)"
+          pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
+      - name: Run upstream pre-commit hooks on staged candidate
+        env:
+          SONAR_LINT_BASE: HEAD
+        run: |
+          set -euo pipefail
+          git diff --cached --name-only -z | xargs -0 pre-commit run --files
+          git diff --exit-code
+      - name: Install Poetry and native test dependencies
+        env:
+          POETRY_INSTALLER_ONLY_BINARY: ':all:'
+        run: |
+          pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry run pip install --only-binary=:all: robotframework==7.5.1
+      - name: Install Chromium as in upstream CI
+        run: poetry run playwright install --with-deps chromium
+      - name: Run focused builder regression and integration tests
+        run: |
+          poetry run pytest -c pytest.toml --no-cov -q \
+            tests/units/helpers/test_serve_builder.py \
+            tests/integration/test_builder_page.py
+      - name: Run upstream pytest command
+        run: poetry run pytest -c pytest.toml --no-cov -q
+
+  validate-lease-guards:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/1687-patch-native-2166912'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - name: Retrieve pinned draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: 330231497e824d67949e652b8308331fe67f3ca1
+          path: patch-source
+          persist-credentials: false
+      - name: Retrieve pinned upstream feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and stage exact patch without committing
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          generate=../patch-source/drafts/1692-df6980c-generate-lease-guard.patch
+          live=../patch-source/drafts/1692-df6980c-live-lease-guard.patch
+          sdk=../patch-source/drafts/1692-df6980c-sdk-lease-guard.patch
+          test "$(git hash-object "$generate")" = c150d72581588e8d9e1dce5edb09e72fa9095d50
+          test "$(git hash-object "$live")" = b8a1c50dd58934faf5a32b132d34d61cfbd80e25
+          test "$(git hash-object "$sdk")" = 8098f68ca4e095ba0cd455b145afb86ddacc3635
+          docs=../patch-source/drafts/1692-df6980c-lease-guards-doc-anchors.patch
+          test "$(git hash-object "$docs")" = e81db26521839b31c4b42e6f501a0d559219fd27
+          git apply --check "$generate" "$live" "$sdk" "$docs"
+          git apply --index "$generate" "$live" "$sdk" "$docs"
+          git diff --cached --check
+          git diff --cached --stat
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned pre-commit
+        run: |
+          eval "$(python scripts/lock_pins.py)"
+          pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
+      - name: Run upstream pre-commit hooks on staged candidate
+        env:
+          SONAR_LINT_BASE: HEAD
+        run: |
+          set -euo pipefail
+          git diff --cached --name-only -z | xargs -0 pre-commit run --files
+          git diff --exit-code
+      - name: Install Poetry and native test dependencies
+        env:
+          POETRY_INSTALLER_ONLY_BINARY: ':all:'
+        run: |
+          pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry run pip install --only-binary=:all: robotframework==7.5.1
+      - name: Install Chromium as in upstream CI
+        run: poetry run playwright install --with-deps chromium
+      - name: Run focused lease and device integration regressions
+        run: |
+          poetry run pytest -c pytest.toml --no-cov -q \
+            tests/units/helpers/test_generate_lease.py \
+            tests/units/helpers/test_live_lease.py \
+            tests/units/test_sdk_lease.py \
+            tests/units/test_claude_md_anchors.py \
+            tests/integration/test_devices_generate.py \
+            tests/integration/test_devices_live.py \
+            tests/integration/test_devices_sdk.py
+      - name: Run upstream pytest command
+        run: poetry run pytest -c pytest.toml --no-cov -q
+
+  validate-doctor-lease:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/1687-patch-native-2166912'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - name: Retrieve pinned draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: 062c85fc159fcbc24bb98decc230b7f7e356b6d8
+          path: patch-source
+          persist-credentials: false
+      - name: Retrieve pinned upstream feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mozarkai/optics-framework
+          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and stage exact patch without committing
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          patch=../patch-source/drafts/1692-df6980c-doctor-lease-preflight.patch
+          test "$(git hash-object "$patch")" = 6797bae730ddb83a56025d7d941eadf39839e609
+          git apply --check "$patch"
+          git apply --index "$patch"
+          git diff --cached --check
+          git diff --cached --stat
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned pre-commit
+        run: |
+          eval "$(python scripts/lock_pins.py)"
+          pip install --no-cache-dir --only-binary=:all: "pre-commit==$PRE_COMMIT_VERSION"
+      - name: Run upstream pre-commit hooks on staged candidate
+        env:
+          SONAR_LINT_BASE: HEAD
+        run: |
+          set -euo pipefail
+          git diff --cached --name-only -z | xargs -0 pre-commit run --files
+          git diff --exit-code
+      - name: Install Poetry and native test dependencies
+        env:
+          POETRY_INSTALLER_ONLY_BINARY: ':all:'
+        run: |
+          pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry run pip install --only-binary=:all: robotframework==7.5.1
+      - name: Install Chromium as in upstream CI
+        run: poetry run playwright install --with-deps chromium
+      - name: Run focused doctor preflight and anchor regressions
+        run: |
+          poetry run pytest -c pytest.toml --no-cov -q \
+            tests/units/helpers/test_doctor_lease.py \
+            tests/units/helpers/test_doctor.py \
+            tests/units/test_claude_md_anchors.py
+      - name: Run upstream pytest command
+        run: poetry run pytest -c pytest.toml --no-cov -q
