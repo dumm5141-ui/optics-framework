@@ -1,0 +1,92 @@
+diff --git a/tests/units/helpers/test_doctor_lease.py b/tests/units/helpers/test_doctor_lease.py
+--- a/tests/units/helpers/test_doctor_lease.py
++++ b/tests/units/helpers/test_doctor_lease.py
+@@ -68,3 +68,88 @@
+ 
+ def _raise_unknown_provider():
+     raise OpticsError(Code.E0503, message="unknown provider")
++
++
++def test_missing_config_does_not_construct_provider(project, monkeypatch):
++    _, _, factory = project
++    problem = doctor.Check("config: file", "fail", "no config.yaml")
++    monkeypatch.setattr(doctor, "_load_project_yaml", lambda _: (None, problem))
++    assert doctor.validate_project("project") == [problem]
++    factory.assert_not_called()
++
++
++def test_invalid_config_does_not_construct_provider(project, monkeypatch):
++    _, _, factory = project
++
++    def invalid(_):
++        raise OpticsError(Code.E0503, message="invalid config")
++
++    monkeypatch.setattr(doctor, "config_from", invalid)
++    rows = doctor.validate_project("project")
++    assert [(r.name, r.status, r.detail) for r in rows] == [("config: file", "fail", "invalid config")]
++    factory.assert_not_called()
++
++
++@pytest.mark.parametrize(
++    "data, expected_names",
++    [({}, ["config: driver", "config: project"]),
++     ({"devices": ["phone"]}, ["config: driver", "config: project", "config: devices"])],
++)
++def test_non_device_configs_keep_existing_report(project, monkeypatch, data, expected_names):
++    _, _, factory = project
++    monkeypatch.setattr(doctor, "_load_project_yaml", lambda _: (data, None))
++    monkeypatch.setattr(doctor, "is_devices_block", lambda _: False)
++    assert [r.name for r in doctor.validate_project("project")] == expected_names
++    factory.assert_not_called()
++
++
++def test_multiple_refusals_are_retained_in_device_order(project):
++    _, providers, _ = project
++    providers["phone"].check.side_effect = OpticsError(Code.E0102, message="credentials refused")
++    providers["tablet"].check.side_effect = OpticsError(Code.E0108, message="selector refused")
++    rows = doctor.validate_project("project")
++    assert [(r.name, r.detail) for r in rows if r.status == "fail"] == [
++        ("phone: lease", "E0102: credentials refused"), ("tablet: lease", "E0108: selector refused")]
++    assert not any(r.name == "config: project" for r in rows)
++    for provider in providers.values():
++        assert provider.method_calls == [call.check()]
++
++
++@pytest.mark.parametrize("status", ["warn", "fail"])
++def test_provider_success_cannot_hide_structural_problem(project, monkeypatch, status):
++    _, providers, _ = project
++    monkeypatch.setattr(doctor, "_stack_rows", lambda *_: [doctor.Check("config: driver", status, "not ready")])
++    rows = doctor.validate_project("project")
++    assert len(rows) == 3
++    assert all(r.status == status for r in rows)
++    for provider in providers.values():
++        assert provider.method_calls == [call.check()]
++
++
++@pytest.mark.parametrize("check", [False, True])
++@pytest.mark.parametrize("code", [None, Code.E0102, Code.E0108])
++def test_doctor_exit_status_reflects_lease_preflight(project, monkeypatch, check, code):
++    entries, providers, factory = project
++    if code is not None:
++        providers["phone"].check.side_effect = OpticsError(code, message="preflight refused")
++    monkeypatch.setattr(doctor, "check_core", lambda: [])
++    monkeypatch.setattr(doctor, "check_engines", lambda: [])
++    monkeypatch.setattr(doctor, "_machine_sections", lambda _: [])
++    monkeypatch.setattr(doctor, "_required_rows", lambda _: [])
++    report = Mock()
++    monkeypatch.setattr(doctor, "print_diagnosis", report)
++
++    assert doctor.run_doctor("project", check=check) == int(check and code is not None)
++    report.assert_called_once()
++    diagnosis = report.call_args.args[0]
++    assert diagnosis.failed is (code is not None)
++    assert diagnosis.ready is (code is None)
++    rows = {row.name: row for row in dict(diagnosis.sections)["Project"]}
++    if code is not None:
++        assert rows["phone: lease"].status == "fail"
++        assert "config: project" not in rows
++    else:
++        assert rows["config: project"].status == "ok"
++    assert factory.call_args_list == [call(entries["phone"]), call(entries["tablet"])]
++    for provider in providers.values():
++        assert provider.method_calls == [call.check()]
