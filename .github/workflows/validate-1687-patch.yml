@@ -1,4 +1,4 @@
-name: "Optics 1687 Selenium v6 native validation (fork only)"
+name: "Optics 1687 Selenium v8 and builder v2 validation (fork only)"
 
 on:
   pull_request:
@@ -22,26 +22,27 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: 7721342663c7be688ba5ffb0df0c93e6731b8f89
+          ref: c07addb9bdbe87db7f8d4e6b36af7432edbac4ef
           path: patch-source
           persist-credentials: false
-      - name: Retrieve pinned upstream feature branch
+      - name: Retrieve pinned upstream main
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          ref: 35b648d4d47529ffacb82f5a78b150e5f02f4797
           path: candidate
           persist-credentials: false
           fetch-depth: 0
       - name: Verify and stage exact patch without committing
         run: |
           set -euo pipefail
-          patch=../patch-source/drafts/1687-df6980c-selenium-http-only-v6.patch
-          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
-          test "$(git hash-object "$patch")" = 70652d6a49d918fec47fab296ba54e3c779e185d
+          patch=../patch-source/drafts/1687-35b648d-selenium-http-only-v8.patch
+          test "$(git rev-parse HEAD)" = 35b648d4d47529ffacb82f5a78b150e5f02f4797
+          test "$(git hash-object "$patch")" = 791c5b030fc0dc85b344cfba4cf2b75a25d99c6c
           git apply --check "$patch"
           git apply --index "$patch"
           git diff --cached --check
+          test "$(git write-tree)" = e4377dbbe541d63c37be222eede089f3a855b930
           git diff --cached --stat
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -58,12 +59,13 @@ jobs:
           set -euo pipefail
           git diff --cached --name-only -z | xargs -0 pre-commit run --files
           git diff --exit-code
+          test "$(git write-tree)" = e4377dbbe541d63c37be222eede089f3a855b930
       - name: Install Poetry and native test dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
         run: |
           pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
-          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble --extras metrics --extras tn3270
           poetry run pip install --only-binary=:all: robotframework==7.5.1
       - name: Install Chromium as in upstream CI
         run: poetry run playwright install --with-deps chromium
@@ -99,26 +101,27 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: dumm5141-ui/optics-framework
-          ref: f61913d06718eb8b2704c72e44248b17a3bb79c4
+          ref: 3f20b6a0ffcc8b892b25be5233232206d522a711
           path: patch-source
           persist-credentials: false
-      - name: Retrieve pinned upstream feature branch
+      - name: Retrieve pinned upstream main
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: df6980c1254697ae01c3bbc435c7d9ba1de7e782
+          ref: 35b648d4d47529ffacb82f5a78b150e5f02f4797
           path: candidate
           persist-credentials: false
           fetch-depth: 0
       - name: Verify and stage exact patch without committing
         run: |
           set -euo pipefail
-          patch=../patch-source/drafts/1698-df6980c-builder-discovery.patch
-          test "$(git rev-parse HEAD)" = df6980c1254697ae01c3bbc435c7d9ba1de7e782
-          test "$(git hash-object "$patch")" = dfd6c1db68f1774b2f1860152588b32bce488381
+          patch=../patch-source/drafts/1698-5d99dce-builder-discovery-v2.patch
+          test "$(git rev-parse HEAD)" = 35b648d4d47529ffacb82f5a78b150e5f02f4797
+          test "$(git hash-object "$patch")" = 713879494cd8cadf3bcb0bfff0ec759a8bf82241
           git apply --check "$patch"
           git apply --index "$patch"
           git diff --cached --check
+          test "$(git write-tree)" = 5fbd0139b1a092069eb51ce1300c7515ac2ead09
           git diff --cached --stat
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -135,12 +138,13 @@ jobs:
           set -euo pipefail
           git diff --cached --name-only -z | xargs -0 pre-commit run --files
           git diff --exit-code
+          test "$(git write-tree)" = 5fbd0139b1a092069eb51ce1300c7515ac2ead09
       - name: Install Poetry and native test dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
         run: |
           pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
-          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble --extras metrics --extras tn3270
           poetry run pip install --only-binary=:all: robotframework==7.5.1
       - name: Install Chromium as in upstream CI
         run: poetry run playwright install --with-deps chromium
