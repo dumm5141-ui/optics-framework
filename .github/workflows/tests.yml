@@ -100,6 +100,138 @@ jobs:
         run: poetry run playwright install --with-deps "$OPTICS_TEST_PLAYWRIGHT_ENGINES"
       - name: Run tests
         run: poetry run pytest -c pytest.toml --no-cov -q --junitxml=validation-results.xml
+      - name: Require all 59 terminal assertion regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - validation-results.xml <<'PY'
+          """Require every #329 v6 regression in a successful native pytest JUnit report."""
+          from collections import Counter
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          UNIT = 'tests.units.common.test_terminal_assertion_recording'
+          BROWSER = 'tests.integration.test_playwright_journey'
+          EXPECTED = {
+              (UNIT, 'test_terminal_assertion_is_appended_after_curation'),
+              (UNIT, 'test_terminal_assertion_does_not_duplicate_last_check'),
+              (UNIT, 'test_nonterminal_check_keeps_existing_variable_recording'),
+              (UNIT, 'test_missing_goal_does_not_add_assertion'),
+              (UNIT, 'test_unreadable_goal_is_not_recorded_as_an_assertion'),
+          }
+          EXPECTED.update((BROWSER, 'test_live_verified_goal_is_saved_and_checked_on_replay' + "[" + case + "]") for case in (
+              'Receipt ready-Receipt ready-Receipt ready-Order pending',
+              'store_as=receipt-store_as=receipt-elements=store_as=receipt-Order pending',
+              'text=receipt-text=text=receipt-text=text=receipt-receipt',
+              'text_only:Receipt-text_only:Receipt-text=text_only:Receipt-Receipt',
+              'XCUITest passed-XCUITest passed-text=XCUITest passed-Order pending',
+          ))
+          EXPECTED.update((UNIT, 'test_verified_done_records_presence_only_when_enabled' + "[" + case + "]") for case in (
+              'False',
+              'True',
+          ))
+          EXPECTED.update((UNIT, 'test_terminal_assertion_preserves_literal_keyword_syntax' + "[" + case + "]") for case in (
+              'store_as=receipt-store_as=receipt-elements=store_as=receipt',
+              'store_as = receipt-store_as = receipt-elements=store_as = receipt',
+              'store_as=-store_as=-elements=store_as=',
+              'text=receipt-text=text=receipt-text=text=receipt',
+              'TEXT=Receipt-text=TEXT=Receipt-text=TEXT=Receipt',
+              'text=text=receipt-text=text=receipt-text=text=receipt',
+              'text_only:Receipt-text_only:Receipt-text=text_only:Receipt',
+              'TEXT_ONLY:Receipt-text=TEXT_ONLY:Receipt-text=TEXT_ONLY:Receipt',
+              'text_only: text_only:receipt-text_only: text_only:receipt-text=text_only: text_only:receipt',
+              'text=receipt-e1-text=text=receipt',
+              'TEXT=Receipt-e1-text=TEXT=Receipt',
+              'text_only:Receipt-e1-text=text_only:Receipt',
+              'TEXT_ONLY:Receipt-e1-text=TEXT_ONLY:Receipt',
+              'key=Receipt-text=key=Receipt-text=key=Receipt',
+              'key=Receipt-e1-text=key=Receipt',
+              'value=Receipt-text=value=Receipt-text=value=Receipt',
+              'value=Receipt-e1-text=value=Receipt',
+              'region=Receipt-text=region=Receipt-text=region=Receipt',
+              'region=Receipt-e1-text=region=Receipt',
+              'pos=Receipt-text=pos=Receipt-text=pos=Receipt',
+              'pos=Receipt-e1-text=pos=Receipt',
+              'label=Receipt-text=label=Receipt-text=label=Receipt',
+              'label=Receipt-e1-text=label=Receipt',
+              'field=Receipt-text=field=Receipt-text=field=Receipt',
+              'field=Receipt-e1-text=field=Receipt',
+              'Receipt ready-e1-Receipt ready',
+              'XCUITest passed-XCUITest passed-text=XCUITest passed',
+              'android.ready-android.ready-text=android.ready',
+              'XCUITest passed-xcuitest passed-text=XCUITest passed',
+          ))
+          EXPECTED.update((UNIT, 'test_unrepresentable_goal_checks_are_not_silently_saved' + "[" + case + "]") for case in (
+              'reply0-labels0-recorded0',
+              'reply1-labels1-recorded1',
+              'reply2-labels2-recorded2',
+              'reply3-labels3-recorded3',
+              'reply4-labels4-recorded4',
+              'reply5-labels5-recorded5',
+              'reply6-labels6-recorded6',
+              'reply7-labels7-recorded7',
+              'reply8-labels8-recorded8',
+              'reply9-labels9-recorded9',
+              'reply10-labels10-recorded10',
+              'reply11-labels11-recorded11',
+          ))
+          EXPECTED.update((UNIT, 'test_terminal_assertion_preserves_explicit_mainframe_locator' + "[" + case + "]") for case in (
+              'field=Receipt',
+              'label=Receipt',
+              'pos=2,3',
+              'region=1,1,2,3',
+              'value=Receipt',
+              'key=ENTER',
+          ))
+
+          FAMILIES = {(cls, name.split('[', 1)[0]) for cls, name in EXPECTED}
+
+
+          def verify(path: Path) -> int:
+              root = ET.parse(path).getroot()
+              suites = [root] if root.tag == 'testsuite' else list(root) if root.tag == 'testsuites' else []
+              if not suites or any(suite.tag != 'testsuite' for suite in suites):
+                  raise ValueError('Invalid JUnit suites')
+              if len(EXPECTED) != 59:
+                  raise ValueError('Internal manifest count mismatch')
+              seen = Counter()
+              for suite in suites:
+                  cases = suite.findall('testcase')
+                  if len(cases) != len(list(suite.iter('testcase'))):
+                      raise ValueError('Nested cases are not supported')
+                  if suite.get('tests') != str(len(cases)):
+                      raise ValueError('Inconsistent test count')
+                  if suite.get('errors') != '0' or suite.get('failures') != '0':
+                      raise ValueError('Native report contains failures or errors')
+                  for case in cases:
+                      cls, name = case.get('classname', ''), case.get('name', '')
+                      if any(c.tag in ('failure', 'error') for c in case):
+                          raise ValueError(f'Nonpassing case: {cls}::{name}')
+                      if cls != UNIT and (cls, name.split('[', 1)[0]) not in FAMILIES:
+                          continue
+                      key = (cls, name)
+                      if key not in EXPECTED:
+                          raise ValueError(f'Unexpected target case: {key}')
+                      if any(c.tag == 'skipped' for c in case):
+                          raise ValueError(f'Required case skipped: {key}')
+                      seen[key] += 1
+                      if seen[key] != 1:
+                          raise ValueError(f'Duplicate target case: {key}')
+              missing = EXPECTED - seen.keys()
+              if missing:
+                  raise ValueError(f'Missing {len(missing)} required cases: {sorted(missing)}')
+              return len(seen)
+
+
+          if __name__ == '__main__':
+              try:
+                  count = verify(Path(sys.argv[1]))
+              except (IndexError, ValueError, OSError, ET.ParseError) as error:
+                  print(f'Native regression gate FAILED: {error}', file=sys.stderr)
+                  sys.exit(1)
+              print(f'Native regression gate passed: {count} required cases, no skips')
+          PY
       - name: Verify unchanged candidate after tests
         shell: bash
         env:
