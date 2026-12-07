@@ -1,0 +1,52 @@
+diff --git a/optics_framework/common/expose_api.py b/optics_framework/common/expose_api.py
+--- a/optics_framework/common/expose_api.py
++++ b/optics_framework/common/expose_api.py
+@@ -1703,9 +1703,16 @@
+         # from it, so bounds are scaled to the exact screenshot pixel space the client
+         # renders (see Verifier._collect_interactive_elements).
+         screenshot_np = await asyncio.to_thread(session.on_device, verifier._safe_capture_screenshot_np)
+-        elements = await asyncio.to_thread(
+-            session.on_device, verifier._collect_interactive_elements, filter_config, screenshot_np
+-        )
++        try:
++            elements = await asyncio.to_thread(
++                session.on_device, verifier._collect_interactive_elements, filter_config, screenshot_np
++            )
++        except OpticsError as e:
++            if e.code != Code.E0202 or screenshot_np is None:
++                raise
++            # A capture-only source has a screen but no rows to overlay.
++            internal_logger.debug("Workspace has a screenshot but no element list: %s", e)
++            elements = []
+         screenshot = (
+             await asyncio.to_thread(encode_numpy_to_base64, screenshot_np)
+             if screenshot_np is not None else ""
+diff --git a/tests/integration/test_workspace_stream.py b/tests/integration/test_workspace_stream.py
+--- a/tests/integration/test_workspace_stream.py
++++ b/tests/integration/test_workspace_stream.py
+@@ -113,3 +113,25 @@
+     assert all("City" in json.dumps(frames[0]["elements"]) for frames in sent.values())
+     assert len(updated) == 2
+     assert updated[0]["screenshot"] != updated[1]["screenshot"]
++
++
++def test_capture_only_workspace_still_sends_a_screenshot(monkeypatch, chromium):
++    monkeypatch.setattr(expose_api, "server_reads_allowed", True)
++    with TestClient(expose_api.app) as client, serving(expose_api.app) as url:
++        started = client.post("/v1/sessions/start", json={
++            "driver_sources": [{"playwright": {"capabilities": {"headless": True}}}],
++            "elements_sources": ["playwright_screenshot"],
++        })
++        assert started.status_code == 200, started.text
++        session_id = started.json()["session_id"]
++        try:
++            launched = client.post(f"/v1/sessions/{session_id}/action",
++                                   json={"mode": "keyword", "keyword": "Launch App", "params": [FORM]})
++            assert launched.status_code == 200, launched.text
++            frame = first_frame(url, session_id)
++            assert frame is not None
++            assert frame["screenshot"]
++            assert frame["elements"] == []
++            assert frame["screenshotFailed"] is False
++        finally:
++            client.delete(f"/v1/sessions/{session_id}/stop")
