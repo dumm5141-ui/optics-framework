@@ -121,10 +121,88 @@ jobs:
           google-chrome --version
       - name: Run focused native regression tests
         run: |
-          poetry run pytest -c pytest.toml --no-cov -q \
+          set -euo pipefail
+          report="$RUNNER_TEMP/optics1698-focused.xml"
+          rm -f -- "$report"
+          poetry run pytest -c pytest.toml --no-cov -q --junitxml="$report" \
             tests/units/helpers/test_serve_builder.py \
             tests/integration/test_builder_page.py \
             tests/integration/test_workspace_stream.py
+          python - "$report" <<'PY'
+          """Fail closed unless every focused test at the pinned candidate passes in pytest JUnit XML."""
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          DISCOVERY = 'tests.units.helpers.test_serve_builder'
+          BUILDER = 'tests.integration.test_builder_page'
+          WORKSPACE = 'tests.integration.test_workspace_stream'
+          HOSTS = (
+              '127.0.0.1-8000-http://127.0.0.1:8000/builder',
+              'localhost-8765-http://localhost:8765/builder',
+              '0.0.0.0-9000-http://127.0.0.1:9000/builder',
+              '::-9000-http://[::1]:9000/builder',
+              '::1-8000-http://[::1]:8000/builder',
+              '2001:db8::1-8000-http://[2001:db8::1]:8000/builder',
+              'example.test-8080-http://example.test:8080/builder',
+              '127.0.0.1-0-None',
+          )
+          EXPECTED = {
+              (DISCOVERY, f'test_serve_advertises_builder_without_changing_bind[{workers}-{host}]')
+              for workers in (1, 2) for host in HOSTS
+          } | {
+              (BUILDER, name) for name in (
+                  'test_build_a_test_by_pointing_run_each_step_and_save_it_into_the_project',
+                  'test_a_save_never_writes_over_a_file_changed_since_it_was_opened',
+                  'test_a_session_that_ends_mid_build_fails_the_step_and_keeps_the_steps',
+                  'test_an_element_is_picked_on_the_screenshot_after_a_frame_that_came_without_one',
+                  'test_screenshot_pick_ignores_rows_without_bounds[bounds0]',
+                  'test_screenshot_pick_ignores_rows_without_bounds[bounds1]',
+              )
+          } | {
+              (WORKSPACE, 'test_every_subscriber_gets_the_screen_when_it_joins'),
+              (WORKSPACE, 'test_capture_only_workspace_still_sends_a_screenshot'),
+          }
+
+
+          def verify(path: Path) -> int:
+              root = ET.parse(path).getroot()
+              suites = [root] if root.tag == 'testsuite' else list(root) if root.tag == 'testsuites' else []
+              if not suites or any(suite.tag != 'testsuite' for suite in suites):
+                  raise ValueError('Expected pytest JUnit test suites')
+              seen = set()
+              for suite in suites:
+                  cases = suite.findall('testcase')
+                  if len(cases) != len(list(suite.iter('testcase'))):
+                      raise ValueError('Unexpected nested test cases')
+                  if suite.get('tests') != str(len(cases)):
+                      raise ValueError('Inconsistent test count')
+                  for key in ('errors', 'failures', 'skipped'):
+                      if suite.get(key) != '0':
+                          raise ValueError(f'Suite {key} must be zero')
+                  for case in cases:
+                      key = (case.get('classname'), case.get('name'))
+                      if key in seen:
+                          raise ValueError(f'Duplicate case: {key}')
+                      if key not in EXPECTED:
+                          raise ValueError(f'Unexpected case: {key}')
+                      if any(c.tag in ('skipped', 'failure', 'error') for c in case):
+                          raise ValueError(f'Non-passing case: {key}')
+                      seen.add(key)
+              missing = EXPECTED - seen
+              if missing:
+                  raise ValueError(f'Missing {len(missing)} required case(s): {sorted(missing)}')
+              return len(seen)
+
+
+          if __name__ == '__main__':
+              try:
+                  count = verify(Path(sys.argv[1]))
+              except (IndexError, ValueError, OSError, ET.ParseError) as error:
+                  print(f'Focused native validation gate FAILED: {error}', file=sys.stderr)
+                  sys.exit(1)
+              print(f'Focused native validation gate passed: {count} exact test cases, no failures/errors/skips')
+          PY
       - name: Run full native pytest
         run: poetry run pytest -c pytest.toml --no-cov -q
       - name: Verify unchanged candidate and record successful gates
@@ -136,4 +214,4 @@ jobs:
           git diff --cached --check
           test "$(git rev-parse HEAD)" = 73ec4b0091e9423ceaf33780bd98d0ce80780acc
           test "$(git write-tree)" = "$EXPECTED_TREE"
-          printf '\nNative staged-file pre-commit, focused pytest and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nNative staged-file pre-commit, all 24 exact focused cases (no skips) and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
