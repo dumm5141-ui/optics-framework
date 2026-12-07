@@ -215,3 +215,10 @@ jobs:
           test "$(git rev-parse HEAD)" = 73ec4b0091e9423ceaf33780bd98d0ce80780acc
           test "$(git write-tree)" = "$EXPECTED_TREE"
           printf '\nNative staged-file pre-commit, all 24 exact focused cases (no skips) and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve focused native test report
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
+        with:
+          name: optics1698-focused
+          path: ${{ runner.temp }}/optics1698-focused.xml
+          if-no-files-found: error
+          retention-days: 7
