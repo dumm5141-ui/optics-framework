@@ -205,7 +205,11 @@ jobs:
               print(f'Focused native validation gate passed: {count} exact test cases, no failures/errors/skips')
           PY
       - name: Run full native pytest
-        run: poetry run pytest -c pytest.toml --no-cov -q
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/optics1698-full.xml"
+          rm -f -- "$report"
+          poetry run pytest -c pytest.toml --no-cov -q --junitxml="$report"
       - name: Verify unchanged candidate and record successful gates
         env:
           EXPECTED_TREE: ${{ steps.stage.outputs.tree }}
@@ -217,9 +221,18 @@ jobs:
           test "$(git write-tree)" = "$EXPECTED_TREE"
           printf '\nNative staged-file pre-commit, all 24 exact focused cases (no skips) and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve focused native test report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
         with:
           name: optics1698-focused
           path: ${{ runner.temp }}/optics1698-focused.xml
-          if-no-files-found: error
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Preserve full native test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
+        with:
+          name: optics1698-full
+          path: ${{ runner.temp }}/optics1698-full.xml
+          if-no-files-found: warn
           retention-days: 7
