@@ -38,21 +38,21 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          ref: 5d99dcec9e5fcd25570106f0f219f8c77b25a7a4
           path: candidate
           persist-credentials: false
       - name: Apply and verify exact staged candidate
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          test "$(git rev-parse HEAD)" = 5d99dcec9e5fcd25570106f0f219f8c77b25a7a4
           test "$(git -C ../patch-source rev-parse HEAD)" = c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           patch="$RUNNER_TEMP/329-reconciled.patch"
           git -C ../patch-source show HEAD:drafts/329-d9c095a-reconciliation-v1.patch > "$patch"
           test "$(git hash-object --no-filters "$patch")" = 3eb0c42eebfad3f1667afc5beee052605da85252
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
+          test "$(git write-tree)" = 034a1ec730e8db2c4b24ddf9e01bd325c555d20d
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -114,7 +114,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          ref: 5d99dcec9e5fcd25570106f0f219f8c77b25a7a4
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -122,14 +122,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          test "$(git rev-parse HEAD)" = 5d99dcec9e5fcd25570106f0f219f8c77b25a7a4
           test "$(git -C ../patch-source rev-parse HEAD)" = c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           patch="$RUNNER_TEMP/329-reconciled.patch"
           git -C ../patch-source show HEAD:drafts/329-d9c095a-reconciliation-v1.patch > "$patch"
           test "$(git hash-object --no-filters "$patch")" = 3eb0c42eebfad3f1667afc5beee052605da85252
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
+          test "$(git write-tree)" = 034a1ec730e8db2c4b24ddf9e01bd325c555d20d
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -153,4 +153,4 @@ jobs:
           test -s "$RUNNER_TEMP/changed-files"
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
           git diff --exit-code
-          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
+          test "$(git write-tree)" = 034a1ec730e8db2c4b24ddf9e01bd325c555d20d
