@@ -1,0 +1,41 @@
+diff --git a/optics_framework/helper/builder_page/builder.js b/optics_framework/helper/builder_page/builder.js
+--- a/optics_framework/helper/builder_page/builder.js
++++ b/optics_framework/helper/builder_page/builder.js
+@@ -320,7 +320,9 @@
+   const y = (event.offsetY * shot.naturalHeight) / shot.clientHeight;
+   let best = -1;
+   let bestArea = Infinity;
+-  state.rows.forEach(({bounds: {x1, y1, x2, y2}}, index) => {
++  state.rows.forEach(({bounds}, index) => {
++    if (!bounds) return;
++    const {x1, y1, x2, y2} = bounds;
+     const area = (x2 - x1) * (y2 - y1);
+     if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && area < bestArea) {
+       best = index;
+diff --git a/tests/integration/test_builder_page.py b/tests/integration/test_builder_page.py
+--- a/tests/integration/test_builder_page.py
++++ b/tests/integration/test_builder_page.py
+@@ -346,3 +346,23 @@
+     add_step(page, "execute_module", run=True, module_name="Open Shop")
+     pick(page, "Password")
+     assert missed == [True, True]
++
++
++@pytest.mark.parametrize("bounds", [{}, {"bounds": None}])
++def test_screenshot_pick_ignores_rows_without_bounds(chrome, served, monkeypatch, bounds):
++    gather = expose_api._gather_workspace_data
++
++    async def with_unbounded_row(*args, **kwargs):
++        data = await gather(*args, **kwargs)
++        return {**data, "elements": [{"text": "Bounds unavailable", **bounds}, *data["elements"]]}
++
++    monkeypatch.setattr(expose_api, "_gather_workspace_data", with_unbounded_row)
++    site, url = served
++    page = builder(chrome, url, project(site))
++    page.click("#start")
++    sync_api.expect(page.locator("#status")).to_contain_text("Using session", timeout=WAIT_MS)
++    add_step(page, "execute_module", run=True, module_name="Open Shop")
++    sync_api.expect(page.locator("#elements option", has_text="Bounds unavailable")).to_be_attached(timeout=WAIT_MS)
++    pick(page, "Username")
++    assert "username" in page.locator("#candidates").inner_text()
++    assert not page.errors
