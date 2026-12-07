@@ -1,0 +1,811 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -250,7 +250,7 @@
+ - **Session logs:** `Get Logs` (`AppManagement.get_logs`) reads `DriverInterface.read_logs`, an optional capability, so a driver without it refuses with `E0105` and MCP hides the keyword. Each driver keeps its lines in a `SessionLog` (`common/session_logs.py`), the newest 2,000 with a `since_last_call` cursor; it lives on the driver because `optics serve` and MCP build the keyword objects again for every call, and a driver starts a new one with each session or browser it starts, since Launch App after Close And Terminate App reuses the driver. Playwright listens for `console` and `weberror` on the context in `_follow_pages`, not on each page, because a popup logs while it loads; Selenium drains chromedriver's `browser` log through `Command.GET_LOG` (Chrome only, `SeleniumDriver.supports`). Appium drains `logcat` on Android, `syslog` and `crashlog` on iOS, the same way (`Appium.read_logs`, `@supported_on(*MOBILE)`); the server sends each line with level `ALL`, so `appium_logs.appium_record` reads the level from the line; `select_logs` shows a `crashlog` report up to 20,000 characters, not 2,000 (`_SHOWN_CHARS`), because its backtrace comes after a long header. On Android, logcat holds every app on the device and other apps can push a crash out of the newest lines, so `Appium._app_lines` keeps only the lines of the session's own app (`appium_logs.AppLogcat`): the process ids come from ActivityManager's `Start proc PID:package` and a crash's `Process: package, PID: N` lines, learned for the whole read so the `FATAL EXCEPTION` line that comes first is kept, plus lines that name the package, except the UiAutomator2 server's (tag `appium`), whose replies hold page sources; until a pid is seen every line is kept. MCP's `run_keyword` reply shows a `get_logs` result a row per line, the newest whole rows within `_LOG_CHARS` (`_log_rows` in `helper/mcp_server.py`), because the newest lines come last and a record's dict takes twice the room. A log type the server cannot read is skipped; none readable is `E0105` naming `appium:skipLogcatCapture` or `appium:skipLogCapture`. `select_logs` masks secrets before it applies `contains`, so a guess cannot tell whether a secret was logged; it masks with `mask_log_secrets`, which finds each known secret as typed and as JSON writes it (`pa\"ss`, since chromedriver sends console arguments as JSON) in the line as it is and merges the spans before replacing any, so overlapping secrets are masked whole; on a line `log_record` cut at its kept length it also masks an end that is how a known secret starts. Selenium unquotes only a console message that is one whole JSON string (`_console_text`): the arguments of another cannot be told apart, since one without a JSON value, such as an Error, comes as its description. `select_logs` reads `contains` of `"None"` as unset, the text `optics serve` and MCP fill an unnamed param's `None` default in as.
+ - **Windows:** `Get Window Titles`, `Switch Window` and `Close Window` live on `AppManagement` (`switch_window`, `api/app_management.py:147`), which polls `DriverInterface.window_titles` until the deadline and matches a title exactly, else as one case-insensitive part (`_pick_window`, `api/app_management.py:14`). Appium desktop uses the xa11y `listWindows`/`focusWindow`/`closeWindow` scripts; Playwright uses its pages, Selenium its window handles.
+ - **Web element values (Selenium):** both sources use `find` (`selenium_locator.py:16`) and `check` (`:36`). The factory injects the `SeleniumDriver` wrapper, not the WebDriver; sources reach the WebDriver with `SeleniumDriver.require_webdriver` (`engines/drivers/selenium.py:207`). Only `SeleniumFindElement.locate` waits (`element_timeout_ms`). Visibility uses `utils.VISIBLE_FLAGS_JS`, as Playwright does, and screen elements use the shared `WebDomInspector`.
+-- **A new element source:** `engines/elementsources/<name>.py` implementing `ElementSourceInterface`, with `REQUIRED_DRIVER_TYPE` so `ElementSourceFactory._find_matching_driver` (`factories.py:101`) injects `driver=` (e.g. `AppiumFindElement.REQUIRED_DRIVER_TYPE = "appium"` at `engines/elementsources/appium_find_element.py:17`). Implement what your strategies need: `locate` (XPath/Text), `capture` (OCR/image/screenshot), `get_page_source`. A capture-only source that works with any driver sets `ACCEPTS_ANY_DRIVER = True` (`camera_screenshot`, `usb_screenshot`): `_find_matching_driver` (`factories.py:101`) injects the first enabled driver, and `utils.is_appium_source` makes `_pixel_scale_for_source` (`common/utils.py:1378`) map its OCR/image matches into an Appium driver's window. A source that reads a web page's HTML parses it through `masked_page` (`common/page_masking.py:26`), which parses with `huge_tree=True` and writes `****` over a filled password field's `value` attribute (matching `type=password` and `autocomplete` containing `password`): React writes each typed value back to the attribute, so the page source and element rows would carry the password. Every Appium read parses through `masked_appium_source` (`common/page_masking.py:39`): the two Appium sources and `UIHelper.read`, which a session's `AppiumPageSource` reads through, so a TV app's DOM snapshot and an iOS browser page are masked too. When no password field was masked and the parser reported no depth error, `masked_page` returns the original HTML unchanged. Override `can_locate(element)` if it handles only some locators, and `check_elements(elements, visible)` (`common/elementsource_interface.py:107`) with a non-waiting check to keep assertion rounds fast. If plain-text lookups are anything looser than exact (fuzzy, `contains()`, loose-match flags), gate the loose path behind `Config.strict_element_match` via a `_strict_element_match()` helper (`self.driver.event_sdk.config_handler.config.strict_element_match`, `False` on `AttributeError`), for both `locate` and `assert_elements`, as `AppiumPageSource`, `SeleniumPageSource` and `PlaywrightPageSource` do. With the `False` default a fuzzy near-miss can satisfy a presence check, so suites that tell near-miss labels apart need `strict_element_match: true`. If its `locate` polls until the element timeout (as the Playwright and Selenium find-element sources do), set `polls_for_element = True` so `ocr_while_waiting` can read the screen during the polls.
++- **A new element source:** `engines/elementsources/<name>.py` implementing `ElementSourceInterface`, with `REQUIRED_DRIVER_TYPE` so `ElementSourceFactory._find_matching_driver` (`factories.py:101`) injects `driver=` (e.g. `AppiumFindElement.REQUIRED_DRIVER_TYPE = "appium"` at `engines/elementsources/appium_find_element.py:17`). Implement what your strategies need: `locate` (XPath/Text), `capture` (OCR/image/screenshot), `get_page_source`. A capture-only source that works with any driver sets `ACCEPTS_ANY_DRIVER = True` (`camera_screenshot`, `usb_screenshot`): `_find_matching_driver` (`factories.py:101`) injects the first enabled driver, and `window_geometry.is_appium_source` makes `_pixel_scale_for_source` (`common/window_geometry.py:56`) map its OCR/image matches into an Appium driver's window; a lost session during a window-size read raises E0106, while an ordinary failure leaves coordinates unchanged. A source that reads a web page's HTML parses it through `masked_page` (`common/page_masking.py:26`), which parses with `huge_tree=True` and writes `****` over a filled password field's `value` attribute (matching `type=password` and `autocomplete` containing `password`): React writes each typed value back to the attribute, so the page source and element rows would carry the password. Every Appium read parses through `masked_appium_source` (`common/page_masking.py:39`): the two Appium sources and `UIHelper.read`, which a session's `AppiumPageSource` reads through, so a TV app's DOM snapshot and an iOS browser page are masked too. When no password field was masked and the parser reported no depth error, `masked_page` returns the original HTML unchanged. Override `can_locate(element)` if it handles only some locators, and `check_elements(elements, visible)` (`common/elementsource_interface.py:107`) with a non-waiting check to keep assertion rounds fast. If plain-text lookups are anything looser than exact (fuzzy, `contains()`, loose-match flags), gate the loose path behind `Config.strict_element_match` via a `_strict_element_match()` helper (`self.driver.event_sdk.config_handler.config.strict_element_match`, `False` on `AttributeError`), for both `locate` and `assert_elements`, as `AppiumPageSource`, `SeleniumPageSource` and `PlaywrightPageSource` do. With the `False` default a fuzzy near-miss can satisfy a presence check, so suites that tell near-miss labels apart need `strict_element_match: true`. If its `locate` polls until the element timeout (as the Playwright and Selenium find-element sources do), set `polls_for_element = True` so `ocr_while_waiting` can read the screen during the polls.
+ - **A new OCR / image detector:** `engines/vision_models/ocr_models/` or `…/image_models/` implementing `TextInterface` (only `detect_text`; never match text in the engine) / `ImageInterface`, loaded by `TextFactory` (`factories.py:125`) / `ImageFactory` (`factories.py:116`). An OCR engine that sends each frame to a remote service sets `runs_locally = False`, so it is never read speculatively (billed and uploaded for a read the DOM may make unnecessary).
+ - **A new LLM backend:** `engines/llm_models/<name>.py` subclassing `LLMInterface` (`common/llm_interface.py:58`; abstract `generate`, plus shared `generate_json`, `missing_extra_error` and `image_mime_type`), selected by **module filename = config key** (e.g. `GeminiLLM` at `engines/llm_models/gemini.py:39`, `OpenAILLM` at `openai.py:25`, `AnthropicLLM` at `anthropic.py:23`) via `LLMFactory` (`factories.py:134`). Name the pyproject extra after the key, register it in `LLM_ENGINES` (`helper/setup.py`) and the `llm` bundle, and add a disabled default in `Config.__init__` (`config_handler.py:530`). Response schemas (`ACTION_SCHEMA`, `HEAL_ACTION_SCHEMA`, `CURATION_SCHEMA`) are plain JSON Schema; each engine adapts them to its provider. Read a key with `api_key(caps, default_env)` (`common/llm_interface.py:33`): `capabilities.api_key` first, then the variable `capabilities.api_key_env` names. A Google key *file* in `capabilities.credentials_path` is loaded by `service_account_credentials` (`common/google_credentials.py:11`). Pass `request_timeout_s(caps)` to the SDK timeout so a hung request raises (wrapped as `E0801`).
+ - **Anything that installs packages at runtime:** go through `helper/environment.py` (`detect()`, `plan_install(env, specs)`); never hardcode `[sys.executable, "-m", "pip", ...]` — uv and pipx environments have no pip, and managed environments discard unmanaged installs. Users: `install_extras`, `_offer_engine_install`, `check_core`, `reinstall_guidance`. The module must stay stdlib-only, because `abort.py` imports it while the package may be failing to load.
+@@ -299,7 +299,7 @@
+ `config.execution_output_path` (default `<project>/execution_output/`, or `cwd/execution_output` without a project; a remote-caller session's own temp folder) receives:
+ - `junit_output.xml` — built by `JUnitEventHandler` (`Junit_eventhandler.py:217`), written once by `flush()` (`:402`) from `close()` (`:414`). Each keyword's `<kw>` lists one `<lookup strategy time>` per locate strategy it ran: the seconds that strategy spent looking, found or not, added up by `timed` (`keyword_outcome.py:57`) and written by `_add_lookups` (`Junit_eventhandler.py:209`). A vision strategy with no engine configured gets no row.
+ - `logs.json` — when `config.json_log: true` (`_maybe_setup_junit`, `session_manager.py:56`).
+-- screenshots — `ActionKeyword._save_screenshot_if_available` (`:486`), AOI overlays (`_maybe_save_aoi_screenshot`, `:48`), annotated frames (`_save_annotated_for_result`, `:70`). Element boxes are in window coordinates and must be scaled with `utils.scale_bboxes_for_screenshot` (`common/utils.py:1461`) before drawing, or annotations skew on high-DPI displays. Gated by `Config.save_captures` (`config_handler.py:435`, default `True`; `optics serve` turns it off): `capture_output_dir` is then `None` and `_capture_screenshot_safe` skips the capture unless self-heal needs it.
++- screenshots — `ActionKeyword._save_screenshot_if_available` (`:486`), AOI overlays (`_maybe_save_aoi_screenshot`, `:48`), annotated frames (`_save_annotated_for_result`, `:70`). Element boxes are in window coordinates and must be scaled with `window_geometry.scale_bboxes_for_screenshot` (`common/window_geometry.py:139`) before drawing, or annotations skew on high-DPI displays. Gated by `Config.save_captures` (`config_handler.py:435`, default `True`; `optics serve` turns it off): `capture_output_dir` is then `None` and `_capture_screenshot_safe` skips the capture unless self-heal needs it.
+ - `failed_steps_elements.json` — the screen elements each failed step left (with its `device` in a devices project), in the MCP elements format (`TestRunner._save_failure_elements`, `test_runnner.py:792`), written once at the end of the run by `_write_failed_steps_elements` (`test_runnner.py:804`).
+ - the end-of-run screenshot + page source (`_capture_end_of_run_artifacts`, `test_runnner.py:815`); in a devices project one `<time>-end_of_run_<device>` pair for each device.
+ - `<time>-failure_<test case>.jpg` + page source per failed test case (`Runner._capture_failure_artifacts`, `test_runnner.py:182`); in a devices project one pair for each device, `<time>-failure_<test case>_<device>`.
+diff --git a/optics_framework/api/verifier.py b/optics_framework/api/verifier.py
+--- a/optics_framework/api/verifier.py
++++ b/optics_framework/api/verifier.py
+@@ -5,7 +5,7 @@
+ 
+ from optics_framework.common.error import ElementNotFound, OpticsError, Code, is_element_not_found
+ from optics_framework.common.logging_config import SENSITIVE_PREFIX, internal_logger, mask_secrets
+-from optics_framework.common import fallback, poll_wait, utils
++from optics_framework.common import fallback, poll_wait, utils, window_geometry
+ from optics_framework.common.instance_fallback import InstanceFallback
+ from optics_framework.common.optics_builder import OpticsBuilder
+ from optics_framework.common.popup_guard import STOPS as POPUP_STOPS
+@@ -498,12 +498,12 @@
+     def _bounds_need_screenshot(self) -> bool:
+         """Whether bounds scaling needs a screenshot for the current element source.
+ 
+-        Only Appium sources are rescaled (see ``utils.scale_interactive_element_bounds``),
+-        so for any other backend we skip the screenshot capture entirely rather than pay
+-        for a capture whose result would be discarded by a no-op scale.
+-        """
+-        source = self.element_source.active_instance
+-        return utils.is_appium_source(source)
++        Only Appium sources are rescaled (see ``window_geometry.scale_interactive_element_bounds``),
++        so for any other backend we skip the screenshot capture entirely rather than pay
++        for a capture whose result would be discarded by a no-op scale.
++        """
++        source = self.element_source.active_instance
++        return window_geometry.is_appium_source(source)
+ 
+     @staticmethod
+     def _to_compact_shape(elements: list) -> list:
+@@ -559,7 +559,7 @@
+         # Bounds come from the page source in the driver's window coordinate space;
+         # scale them to the screenshot's pixel space so consumers can overlay them
+         # directly (no-op on Android / non-Appium / when sizes already match).
+-        utils.scale_interactive_element_bounds(elements, self.element_source, screenshot_np)
++        window_geometry.scale_interactive_element_bounds(elements, self.element_source, screenshot_np)
+         return elements
+ 
+     def get_interactive_elements(self, filter_config: List[str] | str | None = None, compact: bool = False) -> list:
+diff --git a/optics_framework/common/screen_snapshot.py b/optics_framework/common/screen_snapshot.py
+--- a/optics_framework/common/screen_snapshot.py
++++ b/optics_framework/common/screen_snapshot.py
+@@ -8,7 +8,7 @@
+ from dataclasses import dataclass, field
+ from typing import Any, Literal
+ 
+-from optics_framework.common import utils
++from optics_framework.common import utils, window_geometry
+ from optics_framework.common.error import Code, OpticsError
+ from optics_framework.common.image_decode import decode_image
+ from optics_framework.common.logging_config import internal_logger, is_secret_name
+@@ -856,13 +856,13 @@
+         if isinstance(el, dict) and "bounds" in el:
+             el[_WINDOW_BOUNDS] = el["bounds"]
+     element_source = action_keyword.element_source
+-    utils.scale_interactive_element_bounds(elements, element_source, _scaling_frame(element_source, png))
+-    return elements
+-
+-
+-def _scaling_frame(element_source: Any, png: bytes | None) -> Any:
+-    """The decoded screenshot Appium bounds are scaled against, or None."""
+-    if not png or not utils.is_appium_source(element_source):
++    window_geometry.scale_interactive_element_bounds(elements, element_source, _scaling_frame(element_source, png))
++    return elements
++
++
++def _scaling_frame(element_source: Any, png: bytes | None) -> Any:
++    """The decoded screenshot Appium bounds are scaled against, or None."""
++    if not png or not window_geometry.is_appium_source(element_source):
+         return None
+     try:
+         return decode_image(png)
+diff --git a/optics_framework/common/strategies.py b/optics_framework/common/strategies.py
+--- a/optics_framework/common/strategies.py
++++ b/optics_framework/common/strategies.py
+@@ -9,7 +9,7 @@
+ import numpy as np
+ from optics_framework.common.instance_fallback import InstanceFallback
+ from optics_framework.common.elementsource_interface import ElementSourceInterface
+-from optics_framework.common import keyword_outcome, poll_wait, utils
++from optics_framework.common import keyword_outcome, poll_wait, utils, window_geometry
+ from optics_framework.common.ocr_probe import OcrProbe, ScreenHit, region_unchanged
+ from optics_framework.common.logging_config import internal_logger, execution_logger
+ from optics_framework.common.execution_tracer import execution_tracer
+@@ -317,7 +317,7 @@
+     def located(self, hit: ScreenHit) -> LocateValueWithFrame:
+         """``hit`` in the driver's window, with the frame annotated; may ask the driver, so the caller's thread runs it."""
+         annotated_frame = utils.annotate(hit.frame.copy(), [hit.box]) if hit.drawn else None
+-        return LocateValueWithFrame(utils.screenshot_point_to_window(self.element_source, hit.frame, hit.point), annotated_frame)
++        return LocateValueWithFrame(window_geometry.screenshot_point_to_window(self.element_source, hit.frame, hit.point), annotated_frame)
+ 
+     def locate_with_aoi(self, element: str, aoi_x: float, aoi_y: float, aoi_width: float, aoi_height: float, index: float = 0) -> Optional[LocateValueWithFrame]:
+         """
+@@ -364,7 +364,7 @@
+                 adjusted_tl = utils.adjust_coordinates_for_aoi(bbox[0], aoi_bounds)
+                 adjusted_br = utils.adjust_coordinates_for_aoi(bbox[1], aoi_bounds)
+                 annotated_frame = utils.annotate(full_screenshot.copy(), [(adjusted_tl, adjusted_br)])
+-            window_coor = utils.screenshot_point_to_window(self.element_source, full_screenshot, adjusted_coor)
++            window_coor = window_geometry.screenshot_point_to_window(self.element_source, full_screenshot, adjusted_coor)
+             return LocateValueWithFrame(window_coor, annotated_frame)
+         except ValueError as e:
+             internal_logger.debug(f"Coordinate adjustment failed for TextDetectionStrategy: {e}")
+@@ -387,8 +387,8 @@
+             index = _match_index(find_text(results, text, strict), (min(xs), min(ys), max(xs), max(ys)))
+             if index is None:
+                 continue
+-            x1, y1 = utils.screenshot_point_to_window(self.element_source, screenshot, (min(xs), min(ys)))
+-            x2, y2 = utils.screenshot_point_to_window(self.element_source, screenshot, (max(xs), max(ys)))
++            x1, y1 = window_geometry.screenshot_point_to_window(self.element_source, screenshot, (min(xs), min(ys)))
++            x2, y2 = window_geometry.screenshot_point_to_window(self.element_source, screenshot, (max(xs), max(ys)))
+             rows.append({
+                 "text": text.strip(), "bounds": {"x1": int(x1), "y1": int(y1), "x2": int(x2), "y2": int(y2)}, "act": ["tap"],
+                 "extra": {"class": OCR_TEXT_CLASS}, "ocr": True, "ocr_index": index,
+@@ -540,7 +540,7 @@
+         annotated_frame = None
+         if bbox is not None and len(bbox) == 2 and bbox[0] is not None and bbox[1] is not None:
+             annotated_frame = utils.annotate(screenshot.copy(), [bbox])
+-        return LocateValueWithFrame(utils.screenshot_point_to_window(self.element_source, screenshot, centre), annotated_frame)
++        return LocateValueWithFrame(window_geometry.screenshot_point_to_window(self.element_source, screenshot, centre), annotated_frame)
+ 
+     def locate_with_aoi(self, element: str, aoi_x: float, aoi_y: float, aoi_width: float, aoi_height: float, index: int = 0) -> Optional[LocateValueWithFrame]:
+         """
+@@ -585,7 +585,7 @@
+                 adjusted_tl = utils.adjust_coordinates_for_aoi(bbox[0], aoi_bounds)
+                 adjusted_br = utils.adjust_coordinates_for_aoi(bbox[1], aoi_bounds)
+                 annotated_frame = utils.annotate(full_screenshot.copy(), [(adjusted_tl, adjusted_br)])
+-            window_centre = utils.screenshot_point_to_window(self.element_source, full_screenshot, adjusted_centre)
++            window_centre = window_geometry.screenshot_point_to_window(self.element_source, full_screenshot, adjusted_centre)
+             return LocateValueWithFrame(window_centre, annotated_frame)
+         except ValueError as e:
+             internal_logger.debug(f"Coordinate adjustment failed for ImageDetectionStrategy: {e}")
+@@ -950,7 +950,7 @@
+                 return True
+             (x1, y1), (x2, y2) = bbox
+             centre_x, centre_y = (x1 + x2) / 2, (y1 + y2) / 2
+-        window = utils._window_size_from_source(element_source)
++        window = window_geometry.window_size_from_source(element_source)
+         if window is None:
+             return True
+         win_w, win_h = window
+@@ -1429,7 +1429,7 @@
+         return None
+     if not bboxes:
+         return None
+-    return utils.annotate(frame.copy(), utils.scale_bboxes_for_screenshot(bboxes, element_source, frame))
++    return utils.annotate(frame.copy(), window_geometry.scale_bboxes_for_screenshot(bboxes, element_source, frame))
+ 
+ 
+ def _kept_error(kept: Exception | None, new: Exception) -> Exception:
+diff --git a/optics_framework/common/utils.py b/optics_framework/common/utils.py
+--- a/optics_framework/common/utils.py
++++ b/optics_framework/common/utils.py
+@@ -1329,242 +1329,6 @@
+     return None
+ 
+ 
+-def _window_size_from_source(element_source: Any) -> Optional[Tuple[int, int]]:
+-    """
+-    Best-effort fetch of the driver's reported window size from an element source.
+-
+-    The window size defines the coordinate space that element bounding boxes are
+-    expressed in. On some platforms this differs from the screenshot's resolution
+-    (see scale_bboxes_for_screenshot), so callers need it to convert between the two.
+-
+-    Duck-typed and defensive: returns None when the source has no driver, the driver
+-    does not expose ``get_window_size``, or the call fails, so callers can fall back
+-    to unscaled annotation rather than raising. The element source exposes its driver
+-    via ``.driver``, which may itself wrap the underlying WebDriver one level in.
+-
+-    :param element_source: An element source instance (may be any object).
+-    :return: (width, height), or None if undeterminable.
+-    """
+-    try:
+-        driver = getattr(element_source, "driver", None)
+-        for candidate in (driver, getattr(driver, "driver", None)):
+-            get_window_size = getattr(candidate, "get_window_size", None)
+-            if callable(get_window_size):
+-                size = get_window_size()
+-                width = int(size["width"])
+-                height = int(size["height"])
+-                if width > 0 and height > 0:
+-                    return width, height
+-                return None
+-    except Exception:
+-        return None
+-    return None
+-
+-
+-# Appium reports the window size as integers, so the two axis ratios can differ by
+-# roughly 1/window_dim purely from that rounding (e.g. a 375x812 window on a 1080x2340
+-# screenshot: 2.8800 vs 2.8818). Below this relative difference the window is treated as
+-# filling the screenshot; above it, the mismatch is a real letterbox.
+-LETTERBOX_RATIO_TOLERANCE = 0.01
+-
+-
+-def is_appium_source(element_source: Any) -> bool:
+-    """Whether a source's coordinates are an Appium window's: an Appium source, or a camera source given an Appium driver."""
+-    source = getattr(element_source, "active_instance", None) or element_source
+-    driver_type = getattr(source, "REQUIRED_DRIVER_TYPE", None) or getattr(getattr(source, "driver", None), "NAME", None)
+-    return driver_type == "appium"
+-
+-
+-def _pixel_scale_for_source(
+-    element_source: Any,
+-    screenshot: Optional[np.ndarray],
+-) -> Optional[Tuple[float, float, float, float]]:
+-    """
+-    Compute the transform that maps the driver's window coordinate space onto the
+-    screenshot's pixel space, or ``None`` when it should not be applied.
+-
+-    * Gated to **Appium** sources, including a camera source given an Appium driver
+-      (its deskewed frame stands in for the screenshot). Their page-source/WebElement coordinates and the
+-      driver's window size share one coordinate system (points on iOS, pixels on
+-      Android), so ``screenshot / window`` is a meaningful ratio. Web sources
+-      (Selenium/Playwright) report element coordinates (CSS pixels, scroll-relative)
+-      and window size in unrelated spaces, so the ratio is not correct there and we
+-      return ``None`` to leave their coordinates untouched.
+-    * The window does not always cover the whole screenshot. A legacy iOS app (one
+-      built without a modern launch storyboard) runs in compatibility mode: iOS gives
+-      it a smaller window — e.g. 320x568 points on a 390x844-point iPhone — scales it
+-      uniformly to fit the screen width and centres it, leaving black bars top and
+-      bottom that the screenshot still includes. Stretching each axis independently
+-      there spreads the window's 568 points across the full 2532-pixel frame, which
+-      places boxes above the middle too high and boxes below it too low, with the error
+-      growing toward both edges. When the two axis ratios disagree by more than
+-      ``LETTERBOX_RATIO_TOLERANCE`` the smaller (fitting) ratio is used on both axes and
+-      the leftover is returned as a centring offset. A window that fills the screenshot
+-      yields equal ratios and zero offsets, i.e. the previous behaviour.
+-    * Best-effort and non-failing: returns ``None`` when no screenshot is available,
+-      the window size can't be determined, or its shape can't be read — callers then
+-      leave coordinates unscaled rather than raising.
+-
+-    :param element_source: Element source (possibly an ``InstanceFallback`` wrapper).
+-    :param screenshot: The captured frame whose pixel space is the target.
+-    :return: ``(scale_x, scale_y, offset_x, offset_y)``, or ``None`` when the transform
+-        must not be applied.
+-    """
+-    if screenshot is None or not is_appium_source(element_source):
+-        return None
+-    source = getattr(element_source, "active_instance", None) or element_source
+-    window_size = _window_size_from_source(source)
+-    if window_size is None:
+-        return None
+-    window_width, window_height = window_size
+-    try:
+-        screenshot_height, screenshot_width = screenshot.shape[:2]
+-    except (AttributeError, TypeError):
+-        return None
+-    if window_width <= 0 or window_height <= 0:
+-        return None
+-    scale_x = screenshot_width / window_width
+-    scale_y = screenshot_height / window_height
+-    if abs(scale_x - scale_y) <= LETTERBOX_RATIO_TOLERANCE * max(scale_x, scale_y):
+-        return scale_x, scale_y, 0.0, 0.0
+-    scale = min(scale_x, scale_y)
+-    offset_x = (screenshot_width - window_width * scale) / 2
+-    offset_y = (screenshot_height - window_height * scale) / 2
+-    return scale, scale, offset_x, offset_y
+-
+-
+-def _apply_scale_to_bbox(
+-    bbox: Optional[Tuple[Tuple[int, int], Tuple[int, int]]],
+-    scale_x: float,
+-    scale_y: float,
+-    offset_x: float = 0.0,
+-    offset_y: float = 0.0,
+-) -> Optional[Tuple[Tuple[int, int], Tuple[int, int]]]:
+-    """
+-    Map a single ``((x1,y1),(x2,y2))`` bbox through ``point * scale + offset`` per axis.
+-
+-    With a scale of 1.0 and no offset this is a no-op (``int(x * 1.0) == x``). Returns
+-    the bbox unchanged on any structural failure.
+-    """
+-    if bbox is None:
+-        return bbox
+-    try:
+-        (x1, y1), (x2, y2) = bbox
+-        return (
+-            (int(x1 * scale_x + offset_x), int(y1 * scale_y + offset_y)),
+-            (int(x2 * scale_x + offset_x), int(y2 * scale_y + offset_y)),
+-        )
+-    except (TypeError, ValueError, AttributeError):
+-        return bbox
+-
+-
+-def scale_bboxes_for_screenshot(
+-    bboxes: List[Optional[Tuple[Tuple[int, int], Tuple[int, int]]]],
+-    element_source: Any,
+-    screenshot: Optional[np.ndarray],
+-) -> List[Optional[Tuple[Tuple[int, int], Tuple[int, int]]]]:
+-    """
+-    Scale element bounding boxes into the screenshot's pixel space before
+-    annotation, using the element source's driver window size.
+-
+-    Bounding boxes obtained from a driver's element handles are expressed in the
+-    driver's window coordinate space. When that space differs in resolution from
+-    the captured screenshot, drawing the raw coordinates places the boxes at the
+-    wrong position and size; scaling each box by (screenshot size / window size)
+-    maps them correctly. When the two sizes match, the scale is 1.0 and the boxes
+-    are left unchanged.
+-
+-    Best-effort and non-failing: scaling is applied only when ``_pixel_scale_for_source``
+-    yields a ratio (Appium source, determinable window size, screenshot available);
+-    otherwise the bboxes are returned unchanged so annotation falls back to drawing
+-    them as-is. The scale is computed once for the whole list. Do not use this for OCR /
+-    image-detection bboxes — those are already computed in the screenshot's pixel
+-    space and need no conversion.
+-
+-    :param bboxes: List of ((x1,y1),(x2,y2)) bboxes (or None entries) in window space.
+-    :param element_source: The element source whose driver defines the window space.
+-    :param screenshot: The captured frame the bboxes will be drawn onto.
+-    :return: bboxes scaled to the screenshot's pixel space, or unchanged on any failure.
+-    """
+-    if not bboxes:
+-        return bboxes
+-    transform = _pixel_scale_for_source(element_source, screenshot)
+-    if transform is None:
+-        return bboxes
+-    scale_x, scale_y, offset_x, offset_y = transform
+-    return [_apply_scale_to_bbox(b, scale_x, scale_y, offset_x, offset_y) for b in bboxes]
+-
+-
+-def scale_interactive_element_bounds(
+-    elements: List[Any],
+-    element_source: Any,
+-    screenshot: Optional[np.ndarray],
+-) -> None:
+-    """
+-    Scale the ``bounds`` of interactive-element dicts from the driver's window
+-    coordinate space into the screenshot's pixel space, mutating ``elements`` in place.
+-
+-    Interactive elements returned by ``get_interactive_elements`` carry ``bounds``
+-    ({"x1","y1","x2","y2"}) sourced from the page source, expressed in the driver's
+-    window coordinate space. When that differs in resolution from the captured
+-    screenshot (e.g. Retina iOS, where the page source reports points and the
+-    screenshot is in pixels), a client drawing the bounds over the screenshot would
+-    mis-place them. Rewriting each ``bounds`` in place leaves them already aligned to
+-    the screenshot's pixels, so API/workspace consumers need no scaling of their own.
+-
+-    Shares ``_pixel_scale_for_source`` with ``scale_bboxes_for_screenshot`` — the same
+-    Appium gate and window-size logic — so the two paths can never disagree. No-op on
+-    Android (window == screenshot), on non-Appium sources, or when no screenshot /
+-    window size is available. (Dicts are mutable, so this mutates in place; the tuple
+-    variant returns a new list because its bboxes are immutable.)
+-
+-    :param elements: List of element dicts; each may carry a ``bounds`` dict. Modified in place.
+-    :param element_source: Element source (possibly an ``InstanceFallback`` wrapper).
+-    :param screenshot: The captured frame whose pixel space bounds are mapped into.
+-    """
+-    if not elements:
+-        return
+-    transform = _pixel_scale_for_source(element_source, screenshot)
+-    if transform is None:
+-        return
+-    scale_x, scale_y, offset_x, offset_y = transform
+-    for el in elements:
+-        if not isinstance(el, dict):
+-            continue
+-        bounds = el.get("bounds")
+-        if not isinstance(bounds, dict):
+-            continue
+-        try:
+-            el.setdefault("window_bounds", dict(bounds))
+-            el["bounds"] = {
+-                "x1": int(bounds["x1"] * scale_x + offset_x),
+-                "y1": int(bounds["y1"] * scale_y + offset_y),
+-                "x2": int(bounds["x2"] * scale_x + offset_x),
+-                "y2": int(bounds["y2"] * scale_y + offset_y),
+-            }
+-        except (KeyError, TypeError, ValueError):
+-            continue
+-
+-
+-def screenshot_point_to_window(
+-    element_source: Any,
+-    screenshot: Optional[np.ndarray],
+-    point: Tuple[int, int],
+-) -> Tuple[int, int]:
+-    """Map an OCR or image match from screenshot pixels to window points; the inverse of ``scale_bboxes_for_screenshot``.
+-
+-    At a scale of 1 the point is unchanged even when sizes differ: the window leaves out the system bars.
+-    """
+-    transform = _pixel_scale_for_source(element_source, screenshot)
+-    if transform is None:
+-        return point
+-    scale_x, scale_y, offset_x, offset_y = transform
+-    if max(abs(scale_x - 1), abs(scale_y - 1)) <= LETTERBOX_RATIO_TOLERANCE:
+-        return point
+-    x, y = point
+-    return round((x - offset_x) / scale_x), round((y - offset_y) / scale_y)
+-
+-
+ def bboxes_from_webelements(
+     locate_fn: Callable[[str], Any],
+     elements: List[str],
+diff --git a/scripts/check_layers.py b/scripts/check_layers.py
+--- a/scripts/check_layers.py
++++ b/scripts/check_layers.py
+@@ -29,7 +29,7 @@
+     )),
+     ("drivers", (
+         "engines.drivers.", "common.driver_interface", "common.session_liveness", "common.popup_screen", "common.page_masking",
+-        "common.session_logs", "common.network_capture", "common.idle_devices",
++        "common.session_logs", "common.network_capture", "common.idle_devices", "common.window_geometry",
+     )),
+     ("locator pipeline", (
+         "common.strategies", "common.ocr_probe", "common.elementsource_interface", "common.image_interface",
+diff --git a/tests/units/common/test_interactive_bounds_scaling.py b/tests/units/common/test_interactive_bounds_scaling.py
+--- a/tests/units/common/test_interactive_bounds_scaling.py
++++ b/tests/units/common/test_interactive_bounds_scaling.py
+@@ -1,6 +1,6 @@
+ import numpy as np
+ 
+-from optics_framework.common import utils
++from optics_framework.common import window_geometry
+ 
+ 
+ class _FakeWebDriver:
+@@ -31,7 +31,7 @@
+ 
+     def _scaled(self, bounds):
+         els = [{"bounds": dict(bounds)}]
+-        utils.scale_interactive_element_bounds(els, self.SRC, _screenshot(1170, 2532))
++        window_geometry.scale_interactive_element_bounds(els, self.SRC, _screenshot(1170, 2532))
+         return els[0]["bounds"]
+ 
+     def test_uses_the_fitting_ratio_on_both_axes(self):
+diff --git a/optics_framework/common/locator_checks.py b/optics_framework/common/locator_checks.py
+--- a/optics_framework/common/locator_checks.py
++++ b/optics_framework/common/locator_checks.py
+@@ -13,7 +13,7 @@
+ from enum import StrEnum
+ from typing import Any
+ 
+-from optics_framework.common import utils
++from optics_framework.common import utils, window_geometry
+ from optics_framework.common.driver_interface import ScreenChange
+ from optics_framework.common.error import Code, OpticsError, is_element_not_found
+ from optics_framework.common.instance_fallback import InstanceFallback
+@@ -567,7 +567,7 @@
+         return None
+     source = next(iter(manager.element_source.instances), None)
+     box_in_shot = (int(box[0]), int(box[1])), (int(box[2]), int(box[3]))
+-    scaled = utils.scale_bboxes_for_screenshot([box_in_shot], source, frame)[0] or box_in_shot
++    scaled = window_geometry.scale_bboxes_for_screenshot([box_in_shot], source, frame)[0] or box_in_shot
+     (x1, y1), (x2, y2) = scaled
+     height, width = frame.shape[:2]
+     x1, y1, x2, y2 = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+diff --git a/tests/units/engines/drivers/test_appium_dropped_session.py b/tests/units/engines/drivers/test_appium_dropped_session.py
+--- a/tests/units/engines/drivers/test_appium_dropped_session.py
++++ b/tests/units/engines/drivers/test_appium_dropped_session.py
+@@ -150,10 +150,8 @@
+     return run
+ 
+ 
+-# Reads a keyword goes on without whatever the error, so a session dropped there passes the step and errors the next.
+-# Get Screen Elements keeps its boxes unscaled when the window size read fails (`utils._window_size_from_source`); utils
+-# sits below `session_liveness` in the layer order, so it cannot tell a dropped session from a read the server refused.
+-SURVIVES_A_DROP = {STEPS["screen elements"]: {"GET /window/rect"}}
++# No command of these steps may silently pass when the hub drops the session.
++SURVIVES_A_DROP: dict[str, set[str]] = {}
+ BROWSERSTACK_DROP = SESSION_GONE["BrowserStack (JSON Wire 13, no session named)"]
+ 
+ 
+diff --git a/optics_framework/common/window_geometry.py b/optics_framework/common/window_geometry.py
+new file mode 100644
+--- /dev/null
++++ b/optics_framework/common/window_geometry.py
+@@ -0,0 +1,243 @@
++"""Map driver window coordinates and screenshot pixels without hiding session loss."""
++from typing import Any, List, Optional, Tuple
++
++import numpy as np
++
++from optics_framework.common.session_liveness import raise_if_session_dead
++
++
++def window_size_from_source(element_source: Any) -> Optional[Tuple[int, int]]:
++    """
++    Best-effort fetch of the driver's reported window size from an element source.
++
++    The window size defines the coordinate space that element bounding boxes are
++    expressed in. On some platforms this differs from the screenshot's resolution
++    (see scale_bboxes_for_screenshot), so callers need it to convert between the two.
++
++    Duck-typed and defensive: returns None when the source has no driver, the driver
++    does not expose ``get_window_size``, or an ordinary failure prevents the read.
++    A dropped session is reported as E0106 rather than unscaled annotation. The element source exposes its driver
++    via ``.driver``, which may itself wrap the underlying WebDriver one level in.
++
++    :param element_source: An element source instance (may be any object).
++    :return: (width, height), or None if undeterminable.
++    """
++    try:
++        driver = getattr(element_source, "driver", None)
++        for candidate in (driver, getattr(driver, "driver", None)):
++            get_window_size = getattr(candidate, "get_window_size", None)
++            if callable(get_window_size):
++                size = get_window_size()
++                width = int(size["width"])
++                height = int(size["height"])
++                if width > 0 and height > 0:
++                    return width, height
++                return None
++    except Exception as exc:
++        raise_if_session_dead(exc)
++        return None
++    return None
++
++
++# Appium reports the window size as integers, so the two axis ratios can differ by
++# roughly 1/window_dim purely from that rounding (e.g. a 375x812 window on a 1080x2340
++# screenshot: 2.8800 vs 2.8818). Below this relative difference the window is treated as
++# filling the screenshot; above it, the mismatch is a real letterbox.
++LETTERBOX_RATIO_TOLERANCE = 0.01
++
++
++def is_appium_source(element_source: Any) -> bool:
++    """Whether a source's coordinates are an Appium window's: an Appium source, or a camera source given an Appium driver."""
++    source = getattr(element_source, "active_instance", None) or element_source
++    driver_type = getattr(source, "REQUIRED_DRIVER_TYPE", None) or getattr(getattr(source, "driver", None), "NAME", None)
++    return driver_type == "appium"
++
++
++def _pixel_scale_for_source(
++    element_source: Any,
++    screenshot: Optional[np.ndarray],
++) -> Optional[Tuple[float, float, float, float]]:
++    """
++    Compute the transform that maps the driver's window coordinate space onto the
++    screenshot's pixel space, or ``None`` when it should not be applied.
++
++    * Gated to **Appium** sources, including a camera source given an Appium driver
++      (its deskewed frame stands in for the screenshot). Their page-source/WebElement coordinates and the
++      driver's window size share one coordinate system (points on iOS, pixels on
++      Android), so ``screenshot / window`` is a meaningful ratio. Web sources
++      (Selenium/Playwright) report element coordinates (CSS pixels, scroll-relative)
++      and window size in unrelated spaces, so the ratio is not correct there and we
++      return ``None`` to leave their coordinates untouched.
++    * The window does not always cover the whole screenshot. A legacy iOS app (one
++      built without a modern launch storyboard) runs in compatibility mode: iOS gives
++      it a smaller window — e.g. 320x568 points on a 390x844-point iPhone — scales it
++      uniformly to fit the screen width and centres it, leaving black bars top and
++      bottom that the screenshot still includes. Stretching each axis independently
++      there spreads the window's 568 points across the full 2532-pixel frame, which
++      places boxes above the middle too high and boxes below it too low, with the error
++      growing toward both edges. When the two axis ratios disagree by more than
++      ``LETTERBOX_RATIO_TOLERANCE`` the smaller (fitting) ratio is used on both axes and
++      the leftover is returned as a centring offset. A window that fills the screenshot
++      yields equal ratios and zero offsets, i.e. the previous behaviour.
++    * Returns ``None`` when no screenshot is available, an ordinary error prevents
++      reading the window size, or the screenshot shape can't be read. A lost
++      driver session raises E0106 instead of falling back to unscaled coordinates.
++
++    :param element_source: Element source (possibly an ``InstanceFallback`` wrapper).
++    :param screenshot: The captured frame whose pixel space is the target.
++    :return: ``(scale_x, scale_y, offset_x, offset_y)``, or ``None`` when the transform
++        must not be applied.
++    """
++    if screenshot is None or not is_appium_source(element_source):
++        return None
++    source = getattr(element_source, "active_instance", None) or element_source
++    window_size = window_size_from_source(source)
++    if window_size is None:
++        return None
++    window_width, window_height = window_size
++    try:
++        screenshot_height, screenshot_width = screenshot.shape[:2]
++    except (AttributeError, TypeError):
++        return None
++    if window_width <= 0 or window_height <= 0:
++        return None
++    scale_x = screenshot_width / window_width
++    scale_y = screenshot_height / window_height
++    if abs(scale_x - scale_y) <= LETTERBOX_RATIO_TOLERANCE * max(scale_x, scale_y):
++        return scale_x, scale_y, 0.0, 0.0
++    scale = min(scale_x, scale_y)
++    offset_x = (screenshot_width - window_width * scale) / 2
++    offset_y = (screenshot_height - window_height * scale) / 2
++    return scale, scale, offset_x, offset_y
++
++
++def _apply_scale_to_bbox(
++    bbox: Optional[Tuple[Tuple[int, int], Tuple[int, int]]],
++    scale_x: float,
++    scale_y: float,
++    offset_x: float = 0.0,
++    offset_y: float = 0.0,
++) -> Optional[Tuple[Tuple[int, int], Tuple[int, int]]]:
++    """
++    Map a single ``((x1,y1),(x2,y2))`` bbox through ``point * scale + offset`` per axis.
++
++    With a scale of 1.0 and no offset this is a no-op (``int(x * 1.0) == x``). Returns
++    the bbox unchanged on any structural failure.
++    """
++    if bbox is None:
++        return bbox
++    try:
++        (x1, y1), (x2, y2) = bbox
++        return (
++            (int(x1 * scale_x + offset_x), int(y1 * scale_y + offset_y)),
++            (int(x2 * scale_x + offset_x), int(y2 * scale_y + offset_y)),
++        )
++    except (TypeError, ValueError, AttributeError):
++        return bbox
++
++
++def scale_bboxes_for_screenshot(
++    bboxes: List[Optional[Tuple[Tuple[int, int], Tuple[int, int]]]],
++    element_source: Any,
++    screenshot: Optional[np.ndarray],
++) -> List[Optional[Tuple[Tuple[int, int], Tuple[int, int]]]]:
++    """
++    Scale element bounding boxes into the screenshot's pixel space before
++    annotation, using the element source's driver window size.
++
++    Bounding boxes obtained from a driver's element handles are expressed in the
++    driver's window coordinate space. When that space differs in resolution from
++    the captured screenshot, drawing the raw coordinates places the boxes at the
++    wrong position and size; scaling each box by (screenshot size / window size)
++    maps them correctly. When the two sizes match, the scale is 1.0 and the boxes
++    are left unchanged.
++
++    Best-effort except on session loss: scaling is applied only when ``_pixel_scale_for_source``
++    yields a ratio (Appium source, determinable window size, screenshot available);
++    otherwise the bboxes are returned unchanged so annotation falls back to drawing
++    them as-is. The scale is computed once for the whole list. Do not use this for OCR /
++    image-detection bboxes — those are already computed in the screenshot's pixel
++    space and need no conversion.
++
++    :param bboxes: List of ((x1,y1),(x2,y2)) bboxes (or None entries) in window space.
++    :param element_source: The element source whose driver defines the window space.
++    :param screenshot: The captured frame the bboxes will be drawn onto.
++    :return: bboxes scaled to the screenshot's pixel space, or unchanged on an ordinary failure.
++    """
++    if not bboxes:
++        return bboxes
++    transform = _pixel_scale_for_source(element_source, screenshot)
++    if transform is None:
++        return bboxes
++    scale_x, scale_y, offset_x, offset_y = transform
++    return [_apply_scale_to_bbox(b, scale_x, scale_y, offset_x, offset_y) for b in bboxes]
++
++
++def scale_interactive_element_bounds(
++    elements: List[Any],
++    element_source: Any,
++    screenshot: Optional[np.ndarray],
++) -> None:
++    """
++    Scale the ``bounds`` of interactive-element dicts from the driver's window
++    coordinate space into the screenshot's pixel space, mutating ``elements`` in place.
++
++    Interactive elements returned by ``get_interactive_elements`` carry ``bounds``
++    ({"x1","y1","x2","y2"}) sourced from the page source, expressed in the driver's
++    window coordinate space. When that differs in resolution from the captured
++    screenshot (e.g. Retina iOS, where the page source reports points and the
++    screenshot is in pixels), a client drawing the bounds over the screenshot would
++    mis-place them. Rewriting each ``bounds`` in place leaves them already aligned to
++    the screenshot's pixels, so API/workspace consumers need no scaling of their own.
++
++    Shares ``_pixel_scale_for_source`` with ``scale_bboxes_for_screenshot`` — the same
++    Appium gate and window-size logic — so the two paths can never disagree. No-op on
++    Android (window == screenshot), on non-Appium sources, or when no screenshot /
++    window size is available. (Dicts are mutable, so this mutates in place; the tuple
++    variant returns a new list because its bboxes are immutable.)
++
++    :param elements: List of element dicts; each may carry a ``bounds`` dict. Modified in place.
++    :param element_source: Element source (possibly an ``InstanceFallback`` wrapper).
++    :param screenshot: The captured frame whose pixel space bounds are mapped into.
++    """
++    if not elements:
++        return
++    transform = _pixel_scale_for_source(element_source, screenshot)
++    if transform is None:
++        return
++    scale_x, scale_y, offset_x, offset_y = transform
++    for el in elements:
++        if not isinstance(el, dict):
++            continue
++        bounds = el.get("bounds")
++        if not isinstance(bounds, dict):
++            continue
++        try:
++            el.setdefault("window_bounds", dict(bounds))
++            el["bounds"] = {
++                "x1": int(bounds["x1"] * scale_x + offset_x),
++                "y1": int(bounds["y1"] * scale_y + offset_y),
++                "x2": int(bounds["x2"] * scale_x + offset_x),
++                "y2": int(bounds["y2"] * scale_y + offset_y),
++            }
++        except (KeyError, TypeError, ValueError):
++            continue
++
++
++def screenshot_point_to_window(
++    element_source: Any,
++    screenshot: Optional[np.ndarray],
++    point: Tuple[int, int],
++) -> Tuple[int, int]:
++    """Map an OCR or image match from screenshot pixels to window points; the inverse of ``scale_bboxes_for_screenshot``.
++
++    At a scale of 1 the point is unchanged even when sizes differ: the window leaves out the system bars.
++    """
++    transform = _pixel_scale_for_source(element_source, screenshot)
++    if transform is None:
++        return point
++    scale_x, scale_y, offset_x, offset_y = transform
++    if max(abs(scale_x - 1), abs(scale_y - 1)) <= LETTERBOX_RATIO_TOLERANCE:
++        return point
++    x, y = point
++    return round((x - offset_x) / scale_x), round((y - offset_y) / scale_y)
+diff --git a/tests/units/common/test_window_geometry_liveness.py b/tests/units/common/test_window_geometry_liveness.py
+new file mode 100644
+--- /dev/null
++++ b/tests/units/common/test_window_geometry_liveness.py
+@@ -0,0 +1,72 @@
++"""Window geometry must distinguish a dropped session from an unavailable size."""
++from types import SimpleNamespace
++
++import numpy as np
++import pytest
++from selenium.common.exceptions import InvalidSessionIdException, WebDriverException
++
++from optics_framework.common import window_geometry
++from optics_framework.common.error import Code, OpticsError
++from tests.units.fake_appium import AppiumServer, started_driver
++
++ANDROID = {"platformName": "Android", "appium:automationName": "UiAutomator2", "appium:appPackage": "in.app"}
++
++
++def _read_geometry(operation, source, frame):
++    if operation == "size":
++        return window_geometry.window_size_from_source(source)
++    if operation == "point":
++        return window_geometry.screenshot_point_to_window(source, frame, (20, 40))
++    if operation == "boxes":
++        return window_geometry.scale_bboxes_for_screenshot([((10, 20), (30, 40))], source, frame)
++    elements = [{"bounds": {"x1": 10, "y1": 20, "x2": 30, "y2": 40}}]
++    window_geometry.scale_interactive_element_bounds(elements, source, frame)
++    return elements
++
++
++@pytest.mark.parametrize("operation,fallback", [
++    ("size", None), ("point", (20, 40)), ("boxes", [((10, 20), (30, 40))]),
++    ("elements", [{"bounds": {"x1": 10, "y1": 20, "x2": 30, "y2": 40}}]),
++])
++@pytest.mark.parametrize("failure", ["lost", "normalized", "temporary"])
++def test_geometry_reports_session_loss_but_preserves_other_fallbacks(monkeypatch, operation, fallback, failure):
++    server = AppiumServer()
++    driver = started_driver(monkeypatch, server, ANDROID)
++    error = {
++        "lost": InvalidSessionIdException("dropped"),
++        "normalized": OpticsError(Code.E0106),
++        "temporary": WebDriverException("window size unavailable"),
++    }[failure]
++    server.answers["get_window_size"] = error
++    server.log.clear()
++    source = SimpleNamespace(REQUIRED_DRIVER_TYPE="appium", driver=driver)
++    frame = np.zeros((100, 100, 3), dtype=np.uint8)
++    if failure == "temporary":
++        assert _read_geometry(operation, source, frame) == fallback
++    else:
++        with pytest.raises(OpticsError) as caught:
++            _read_geometry(operation, source, frame)
++        assert caught.value.code == Code.E0106
++        if failure == "normalized":
++            assert caught.value is error
++        else:
++            assert caught.value.__cause__ is error
++    assert server.commands("get_window_size") == [("get_window_size",)]
++
++
++@pytest.mark.parametrize("already_saved", [False, True])
++def test_scaled_rows_preserve_original_window_bounds(already_saved):
++    original = {"x1": 10, "y1": 20, "x2": 30, "y2": 40}
++    prior = {"x1": 5, "y1": 10, "x2": 15, "y2": 20}
++    row = {"bounds": dict(original)}
++    if already_saved:
++        row["window_bounds"] = dict(prior)
++    driver = SimpleNamespace(get_window_size=lambda: {"width": 50, "height": 50})
++    source = SimpleNamespace(REQUIRED_DRIVER_TYPE="appium", driver=driver)
++    frame = np.zeros((100, 100, 3), dtype=np.uint8)
++
++    window_geometry.scale_interactive_element_bounds([row], source, frame)
++
++    assert row["bounds"] == {"x1": 20, "y1": 40, "x2": 60, "y2": 80}
++    assert row["window_bounds"] == (prior if already_saved else original)
++    assert row["window_bounds"] is not row["bounds"]
