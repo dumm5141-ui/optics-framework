@@ -104,6 +104,13 @@ jobs:
           ref: 3f20b6a0ffcc8b892b25be5233232206d522a711
           path: patch-source
           persist-credentials: false
+      - name: Retrieve pinned builder hit-testing draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: 0fe8e3c4be40507b5feba3d2a3354602baad420e
+          path: hit-test-source
+          persist-credentials: false
       - name: Retrieve pinned upstream main
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -122,6 +129,12 @@ jobs:
           git apply --index "$patch"
           git diff --cached --check
           test "$(git write-tree)" = 5fbd0139b1a092069eb51ce1300c7515ac2ead09
+          hit_patch=../hit-test-source/drafts/1698-35b648d-builder-hit-test-bounds.patch
+          test "$(git hash-object "$hit_patch")" = 56e7aa1275b9e05515d10a7b92b39704192d1223
+          git apply --check "$hit_patch"
+          git apply --index "$hit_patch"
+          git diff --cached --check
+          test "$(git write-tree)" = e73995cff14e5d83b59c0b2fb7070ab1d0fe9a72
           git diff --cached --stat
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -138,7 +151,7 @@ jobs:
           set -euo pipefail
           git diff --cached --name-only -z | xargs -0 pre-commit run --files
           git diff --exit-code
-          test "$(git write-tree)" = 5fbd0139b1a092069eb51ce1300c7515ac2ead09
+          test "$(git write-tree)" = e73995cff14e5d83b59c0b2fb7070ab1d0fe9a72
       - name: Install Poetry and native test dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
@@ -148,6 +161,8 @@ jobs:
           poetry run pip install --only-binary=:all: robotframework==7.5.1
       - name: Install Chromium as in upstream CI
         run: poetry run playwright install --with-deps chromium
+      - name: Verify Chrome is available for the builder integration fixture
+        run: google-chrome --version
       - name: Run focused builder regression and integration tests
         run: |
           poetry run pytest -c pytest.toml --no-cov -q \
