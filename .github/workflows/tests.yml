@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: 73ec4b0091e9423ceaf33780bd98d0ce80780acc
+          ref: d99226bd7541415b09615b10296e280478f4f05e
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -51,7 +51,7 @@ jobs:
         id: stage
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 73ec4b0091e9423ceaf33780bd98d0ce80780acc
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
           test -z "$(git status --porcelain)"
           verify_blob() {
             local path="$1" expected="$2"
@@ -86,6 +86,7 @@ jobs:
           expected_paths=$(printf '%s\n' optics_framework/common/expose_api.py optics_framework/helper/builder_page/builder.js optics_framework/helper/serve.py tests/integration/test_builder_page.py tests/integration/test_workspace_stream.py tests/units/helpers/test_serve_builder.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
+          test "$tree" = 8aabe7559272b6f39dc77e35780c5bfe679def5a
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned base: `%s`\n\nStaged tree: `%s`\n\nNative gates pending.\n' "$(git rev-parse HEAD)" "$tree" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Python
@@ -212,7 +213,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           git diff --cached --check
-          test "$(git rev-parse HEAD)" = 73ec4b0091e9423ceaf33780bd98d0ce80780acc
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
           test "$(git write-tree)" = "$EXPECTED_TREE"
           printf '\nNative staged-file pre-commit, all 24 exact focused cases (no skips) and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve focused native test report
