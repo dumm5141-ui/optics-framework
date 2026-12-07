@@ -111,6 +111,13 @@ jobs:
           ref: 0fe8e3c4be40507b5feba3d2a3354602baad420e
           path: hit-test-source
           persist-credentials: false
+      - name: Retrieve pinned capture-only workspace draft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dumm5141-ui/optics-framework
+          ref: 68a83966d85f57a6099f5b280854ab5fd5d9f358
+          path: workspace-source
+          persist-credentials: false
       - name: Retrieve pinned upstream main
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -135,6 +142,12 @@ jobs:
           git apply --index "$hit_patch"
           git diff --cached --check
           test "$(git write-tree)" = e73995cff14e5d83b59c0b2fb7070ab1d0fe9a72
+          workspace_patch=../workspace-source/drafts/1698-35b648d-workspace-capture-only.patch
+          test "$(git hash-object "$workspace_patch")" = f18531bd1b9200ba7c9648ab32f5252f6922f4d9
+          git apply --check "$workspace_patch"
+          git apply --index "$workspace_patch"
+          git diff --cached --check
+          test "$(git write-tree)" = 16656496440f44ea02de9387afa36e1487e27b86
           git diff --cached --stat
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -151,7 +164,7 @@ jobs:
           set -euo pipefail
           git diff --cached --name-only -z | xargs -0 pre-commit run --files
           git diff --exit-code
-          test "$(git write-tree)" = e73995cff14e5d83b59c0b2fb7070ab1d0fe9a72
+          test "$(git write-tree)" = 16656496440f44ea02de9387afa36e1487e27b86
       - name: Install Poetry and native test dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
@@ -167,7 +180,8 @@ jobs:
         run: |
           poetry run pytest -c pytest.toml --no-cov -q \
             tests/units/helpers/test_serve_builder.py \
-            tests/integration/test_builder_page.py
+            tests/integration/test_builder_page.py \
+            tests/integration/test_workspace_stream.py
       - name: Run upstream pytest command
         run: poetry run pytest -c pytest.toml --no-cov -q
 
