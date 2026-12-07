@@ -10,7 +10,7 @@ jobs:
   pytest:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'validation/329-main-trigger-41fab52'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -24,28 +24,28 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5fa15597b79ec8c8a2161cff48ccc64443b2a3cb
+          ref: c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: f454238dcac2b973fe42c6b488857b25e00e9c94
+          ref: d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
           path: candidate
           persist-credentials: false
       - name: Apply and verify exact staged candidate
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f454238dcac2b973fe42c6b488857b25e00e9c94
-          test "$(git -C ../patch-source rev-parse HEAD)" = 5fa15597b79ec8c8a2161cff48ccc64443b2a3cb
+          test "$(git rev-parse HEAD)" = d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          test "$(git -C ../patch-source rev-parse HEAD)" = c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-f454238-reconciled-assertion.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 21cec1b122c8b202f72eadb13631c6d7c19758c8
+          git -C ../patch-source show HEAD:drafts/329-d9c095a-reconciliation-v1.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 3eb0c42eebfad3f1667afc5beee052605da85252
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 9b3b0eba7ed6cd0286fdb98415f2f66ea69de65f
+          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -60,7 +60,7 @@ jobs:
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
         run: |
-          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble --extras metrics
+          poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble --extras metrics --extras tn3270
           poetry run pip install --only-binary=:all: robotframework==7.5.1
       - name: Read the Playwright version
         id: playwright
@@ -94,14 +94,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5fa15597b79ec8c8a2161cff48ccc64443b2a3cb
+          ref: c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: f454238dcac2b973fe42c6b488857b25e00e9c94
+          ref: d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -109,14 +109,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f454238dcac2b973fe42c6b488857b25e00e9c94
-          test "$(git -C ../patch-source rev-parse HEAD)" = 5fa15597b79ec8c8a2161cff48ccc64443b2a3cb
+          test "$(git rev-parse HEAD)" = d9c095a3c33ac00d4c797c3c70c7c6a9700b27b5
+          test "$(git -C ../patch-source rev-parse HEAD)" = c62dffe46d3901f615d5022d3ebf38ae1e30b8db
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-f454238-reconciled-assertion.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 21cec1b122c8b202f72eadb13631c6d7c19758c8
+          git -C ../patch-source show HEAD:drafts/329-d9c095a-reconciliation-v1.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 3eb0c42eebfad3f1667afc5beee052605da85252
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 9b3b0eba7ed6cd0286fdb98415f2f66ea69de65f
+          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
           git config core.autocrlf false
           git checkout-index --all --force
           git diff --exit-code
@@ -140,4 +140,4 @@ jobs:
           test -s "$RUNNER_TEMP/changed-files"
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
           git diff --exit-code
-          test "$(git write-tree)" = 9b3b0eba7ed6cd0286fdb98415f2f66ea69de65f
+          test "$(git write-tree)" = 1429ad1cbd0d9ed2c1cb96a72b4dcbbdc07187d2
