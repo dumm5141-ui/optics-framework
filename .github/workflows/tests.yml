@@ -31,14 +31,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 287326d4ba80aa324fa5fdb0563fe8d91fc71637
+          ref: 477060e6365170d953bd29498360393fec178550
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: bc247cbfb67d980c7432975a1ad8bd2f927964e6
+          ref: d99226bd7541415b09615b10296e280478f4f05e
           path: candidate
           persist-credentials: false
       - name: Apply and verify exact staged candidate
@@ -46,18 +46,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bc247cbfb67d980c7432975a1ad8bd2f927964e6
-          test "$(git -C ../patch-source rev-parse HEAD)" = 287326d4ba80aa324fa5fdb0563fe8d91fc71637
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git -C ../patch-source rev-parse HEAD)" = 477060e6365170d953bd29498360393fec178550
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-bc247cb-reconciliation-v6.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = ed7a1877a05e2e3aa05fcc25344610e6c3470380
+          git -C ../patch-source show HEAD:drafts/329-d99226b-reconciliation-v7.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = a4c391e88d29dd984b0416edb527e89ec228bd0e
           git apply --cached --check "$patch"
           git apply --cached "$patch"
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
           }
-          verify_blob CLAUDE.md 03dab98cb28d34bc4755742828f1c847f7331eea
+          verify_blob CLAUDE.md a0c39969a23a7948d5297f5dd8918608d50430f9
           verify_blob optics_framework/common/agent_core.py 79e4c8b17815ff422142e15edb2fe5569f1d7911
           verify_blob optics_framework/common/config_handler.py 0a73d85b3f3e14c911747125e02622c14dc8b3d7
           verify_blob optics_framework/common/nl_agent.py 76ffbb5113c1efd9c87a9139ad966a244a5a8e72
@@ -69,6 +69,7 @@ jobs:
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
+          test "$tree" = 52e1ec5f1ea4f59f9c67b0127ce06526e110056a
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
@@ -105,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           python - validation-results.xml <<'PY'
-          """Require every #329 v6 regression in a successful native pytest JUnit report."""
+          """Require every #329 v7 regression in a successful native pytest JUnit report."""
           from collections import Counter
           from pathlib import Path
           import sys
@@ -241,7 +242,7 @@ jobs:
           git diff --exit-code
           git diff --cached --check
           test "$(git write-tree)" = "$EXPECTED_TREE"
-          test "$(git rev-parse HEAD)" = bc247cbfb67d980c7432975a1ad8bd2f927964e6
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
       - name: Preserve test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
@@ -267,14 +268,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 287326d4ba80aa324fa5fdb0563fe8d91fc71637
+          ref: 477060e6365170d953bd29498360393fec178550
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: bc247cbfb67d980c7432975a1ad8bd2f927964e6
+          ref: d99226bd7541415b09615b10296e280478f4f05e
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -283,18 +284,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bc247cbfb67d980c7432975a1ad8bd2f927964e6
-          test "$(git -C ../patch-source rev-parse HEAD)" = 287326d4ba80aa324fa5fdb0563fe8d91fc71637
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git -C ../patch-source rev-parse HEAD)" = 477060e6365170d953bd29498360393fec178550
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-bc247cb-reconciliation-v6.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = ed7a1877a05e2e3aa05fcc25344610e6c3470380
+          git -C ../patch-source show HEAD:drafts/329-d99226b-reconciliation-v7.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = a4c391e88d29dd984b0416edb527e89ec228bd0e
           git apply --cached --check "$patch"
           git apply --cached "$patch"
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
           }
-          verify_blob CLAUDE.md 03dab98cb28d34bc4755742828f1c847f7331eea
+          verify_blob CLAUDE.md a0c39969a23a7948d5297f5dd8918608d50430f9
           verify_blob optics_framework/common/agent_core.py 79e4c8b17815ff422142e15edb2fe5569f1d7911
           verify_blob optics_framework/common/config_handler.py 0a73d85b3f3e14c911747125e02622c14dc8b3d7
           verify_blob optics_framework/common/nl_agent.py 76ffbb5113c1efd9c87a9139ad966a244a5a8e72
@@ -306,6 +307,7 @@ jobs:
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
+          test "$tree" = 52e1ec5f1ea4f59f9c67b0127ce06526e110056a
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
@@ -333,4 +335,4 @@ jobs:
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
           git diff --exit-code
           test "$(git write-tree)" = "$EXPECTED_TREE"
-          test "$(git rev-parse HEAD)" = bc247cbfb67d980c7432975a1ad8bd2f927964e6
+          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
