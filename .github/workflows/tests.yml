@@ -31,14 +31,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 477060e6365170d953bd29498360393fec178550
+          ref: 25c6dd1e9bd959da025a4e5137691839a70a6adc
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: d99226bd7541415b09615b10296e280478f4f05e
+          ref: bc51195f1f1fb4e68158667348e5cce4175062fc
           path: candidate
           persist-credentials: false
       - name: Apply and verify exact staged candidate
@@ -46,30 +46,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
-          test "$(git -C ../patch-source rev-parse HEAD)" = 477060e6365170d953bd29498360393fec178550
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
+          test "$(git -C ../patch-source rev-parse HEAD)" = 25c6dd1e9bd959da025a4e5137691839a70a6adc
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-d99226b-reconciliation-v7.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = a4c391e88d29dd984b0416edb527e89ec228bd0e
+          git -C ../patch-source show HEAD:drafts/329-bc51195-reconciliation-v8.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 267bff2ab3725cb4d484a512a9c0d4a257170e1e
           git apply --cached --check "$patch"
           git apply --cached "$patch"
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
           }
-          verify_blob CLAUDE.md a0c39969a23a7948d5297f5dd8918608d50430f9
+          verify_blob CLAUDE.md 7a83c7d8350c3f734711afe4934565b6fc471888
           verify_blob optics_framework/common/agent_core.py 79e4c8b17815ff422142e15edb2fe5569f1d7911
           verify_blob optics_framework/common/config_handler.py 0a73d85b3f3e14c911747125e02622c14dc8b3d7
           verify_blob optics_framework/common/nl_agent.py 76ffbb5113c1efd9c87a9139ad966a244a5a8e72
           verify_blob optics_framework/common/screen_snapshot.py a1a2a2682dbb1cf09afcbf203510fd46d666e0fb
-          verify_blob optics_framework/config_usage.md 4abd2c5a6159c370eaf3cbaa15e56571a9e1aed2
+          verify_blob optics_framework/config_usage.md 2ff1625eab00daf715ad1fdb8502e780616aba33
           verify_blob optics_framework/helper/live.py 1da89c8bab32b5e3fd57e915e3cd95a1dfdea679
           verify_blob tests/integration/test_playwright_journey.py fbac7c16cf2b2e23d92eaaf09fe4e1aa43199b9d
           verify_blob tests/units/common/test_terminal_assertion_recording.py 73243825bfd967ada1f89d9f9b05c077b9699c09
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
-          test "$tree" = 52e1ec5f1ea4f59f9c67b0127ce06526e110056a
+          test "$tree" = a63d535c33f63661359bcc8e02a688b58483938b
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
@@ -85,6 +85,8 @@ jobs:
       - name: Install dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
+          # Match upstream: esptool is required by airhand and publishes no wheel.
+          POETRY_INSTALLER_NO_BINARY: esptool
         run: |
           poetry install --with test --extras appium --extras selenium --extras playwright --extras google-vision --extras llm --extras mcp --extras ble --extras metrics --extras tn3270
           poetry run pip install --only-binary=:all: robotframework==7.5.1
@@ -106,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           python - validation-results.xml <<'PY'
-          """Require every #329 v7 regression in a successful native pytest JUnit report."""
+          """Require every #329 v8 regression in a successful native pytest JUnit report."""
           from collections import Counter
           from pathlib import Path
           import sys
@@ -242,7 +244,7 @@ jobs:
           git diff --exit-code
           git diff --cached --check
           test "$(git write-tree)" = "$EXPECTED_TREE"
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
       - name: Preserve test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
@@ -268,14 +270,14 @@ jobs:
       - name: Retrieve pinned patch source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 477060e6365170d953bd29498360393fec178550
+          ref: 25c6dd1e9bd959da025a4e5137691839a70a6adc
           path: patch-source
           persist-credentials: false
       - name: Retrieve pinned upstream base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: d99226bd7541415b09615b10296e280478f4f05e
+          ref: bc51195f1f1fb4e68158667348e5cce4175062fc
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -284,30 +286,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
-          test "$(git -C ../patch-source rev-parse HEAD)" = 477060e6365170d953bd29498360393fec178550
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
+          test "$(git -C ../patch-source rev-parse HEAD)" = 25c6dd1e9bd959da025a4e5137691839a70a6adc
           patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-d99226b-reconciliation-v7.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = a4c391e88d29dd984b0416edb527e89ec228bd0e
+          git -C ../patch-source show HEAD:drafts/329-bc51195-reconciliation-v8.patch > "$patch"
+          test "$(git hash-object --no-filters "$patch")" = 267bff2ab3725cb4d484a512a9c0d4a257170e1e
           git apply --cached --check "$patch"
           git apply --cached "$patch"
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
           }
-          verify_blob CLAUDE.md a0c39969a23a7948d5297f5dd8918608d50430f9
+          verify_blob CLAUDE.md 7a83c7d8350c3f734711afe4934565b6fc471888
           verify_blob optics_framework/common/agent_core.py 79e4c8b17815ff422142e15edb2fe5569f1d7911
           verify_blob optics_framework/common/config_handler.py 0a73d85b3f3e14c911747125e02622c14dc8b3d7
           verify_blob optics_framework/common/nl_agent.py 76ffbb5113c1efd9c87a9139ad966a244a5a8e72
           verify_blob optics_framework/common/screen_snapshot.py a1a2a2682dbb1cf09afcbf203510fd46d666e0fb
-          verify_blob optics_framework/config_usage.md 4abd2c5a6159c370eaf3cbaa15e56571a9e1aed2
+          verify_blob optics_framework/config_usage.md 2ff1625eab00daf715ad1fdb8502e780616aba33
           verify_blob optics_framework/helper/live.py 1da89c8bab32b5e3fd57e915e3cd95a1dfdea679
           verify_blob tests/integration/test_playwright_journey.py fbac7c16cf2b2e23d92eaaf09fe4e1aa43199b9d
           verify_blob tests/units/common/test_terminal_assertion_recording.py 73243825bfd967ada1f89d9f9b05c077b9699c09
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
-          test "$tree" = 52e1ec5f1ea4f59f9c67b0127ce06526e110056a
+          test "$tree" = a63d535c33f63661359bcc8e02a688b58483938b
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
@@ -335,4 +337,4 @@ jobs:
           xargs -0 pre-commit run --files < "$RUNNER_TEMP/changed-files"
           git diff --exit-code
           test "$(git write-tree)" = "$EXPECTED_TREE"
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
