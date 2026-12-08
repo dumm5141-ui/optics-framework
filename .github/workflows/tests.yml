@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mozarkai/optics-framework
-          ref: d99226bd7541415b09615b10296e280478f4f05e
+          ref: bc51195f1f1fb4e68158667348e5cce4175062fc
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -51,7 +51,7 @@ jobs:
         id: stage
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
           test -z "$(git status --porcelain)"
           verify_blob() {
             local path="$1" expected="$2"
@@ -70,7 +70,7 @@ jobs:
           verify_blob optics_framework/helper/serve.py 3ccf2b5d268897c3ddfd66ad717327c52c6f5aad
           verify_blob optics_framework/helper/builder_page/builder.js f3396c25849a80887d31441be0aa02b0ea0baba0
           verify_blob tests/integration/test_builder_page.py 6efeb7e38a2f82ce2dcb33c013e117fc0b8ff0f6
-          verify_blob optics_framework/common/expose_api.py bcb3adabc77cfdd25905dca3aaecf207d30dd752
+          verify_blob optics_framework/common/expose_api.py 32983ab639aedea074e0eefcaa14099ad81699dc
           verify_blob tests/integration/test_workspace_stream.py ed93e84988e7b42924840ccc47136f64f6319dea
           test -z "$(git ls-files -- tests/units/helpers/test_serve_builder.py)"
           test ! -e tests/units/helpers/test_serve_builder.py
@@ -81,12 +81,12 @@ jobs:
           verify_blob optics_framework/helper/builder_page/builder.js 57de4fa859dbb45c86b708c61ba7aca233ec6b49
           verify_blob tests/integration/test_builder_page.py f7ba533b77682ae139949d30c50a162db9b58aa9
           apply_patch ../capture-source/drafts/1698-35b648d-workspace-capture-only.patch f18531bd1b9200ba7c9648ab32f5252f6922f4d9
-          verify_blob optics_framework/common/expose_api.py 79654a123efd2d66971098f0fea3d6743a15cfbd
+          verify_blob optics_framework/common/expose_api.py 68932deed568686ab3407e868084be89176ff638
           verify_blob tests/integration/test_workspace_stream.py c7d4b918494f9e57f7ab028a8563caaa52315332
           expected_paths=$(printf '%s\n' optics_framework/common/expose_api.py optics_framework/helper/builder_page/builder.js optics_framework/helper/serve.py tests/integration/test_builder_page.py tests/integration/test_workspace_stream.py tests/units/helpers/test_serve_builder.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
-          test "$tree" = 8aabe7559272b6f39dc77e35780c5bfe679def5a
+          test "$tree" = 6959e3c2fa08e92b8335a52e272f8d5372087cbc
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned base: `%s`\n\nStaged tree: `%s`\n\nNative gates pending.\n' "$(git rev-parse HEAD)" "$tree" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Python
@@ -110,6 +110,8 @@ jobs:
       - name: Install pinned Poetry and native test dependencies
         env:
           POETRY_INSTALLER_ONLY_BINARY: ':all:'
+          # Match upstream: esptool is required by airhand and publishes no wheel.
+          POETRY_INSTALLER_NO_BINARY: esptool
         run: |
           set -euo pipefail
           pip install --no-cache-dir --only-binary=:all: poetry==2.4.1
@@ -217,7 +219,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           git diff --cached --check
-          test "$(git rev-parse HEAD)" = d99226bd7541415b09615b10296e280478f4f05e
+          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
           test "$(git write-tree)" = "$EXPECTED_TREE"
           printf '\nNative staged-file pre-commit, all 24 exact focused cases (no skips) and full pytest passed for tree `%s`.\n' "$EXPECTED_TREE" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve focused native test report
