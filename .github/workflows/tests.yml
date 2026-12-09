@@ -1,21 +1,14 @@
-name: Optics reconciled patch validation (fork only)
+name: Optics v8 OCR replay validation (fork only)
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/tests.yml'
 permissions:
   contents: read
 jobs:
   pytest:
     if: >-
       github.repository == 'dumm5141-ui/optics-framework' &&
-      ((github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'validation/329-main-trigger-41fab52') ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/validation/329-main-trigger-41fab52'))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/validation/329-v8-ocr-ci'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -28,31 +21,24 @@ jobs:
     env:
       OPTICS_TEST_PLAYWRIGHT_ENGINES: chromium
     steps:
-      - name: Retrieve pinned patch source
+      - name: Retrieve pinned combined candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 25c6dd1e9bd959da025a4e5137691839a70a6adc
-          path: patch-source
-          persist-credentials: false
-      - name: Retrieve pinned upstream base
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: mozarkai/optics-framework
-          ref: bc51195f1f1fb4e68158667348e5cce4175062fc
+          ref: 8d5b24fd5a7373192d5fda69079330286545b1ef
           path: candidate
           persist-credentials: false
-      - name: Apply and verify exact staged candidate
+          fetch-depth: 2
+      - name: Verify and stage exact candidate
         id: stage
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
-          test "$(git -C ../patch-source rev-parse HEAD)" = 25c6dd1e9bd959da025a4e5137691839a70a6adc
-          patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-bc51195-reconciliation-v8.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 267bff2ab3725cb4d484a512a9c0d4a257170e1e
-          git apply --cached --check "$patch"
-          git apply --cached "$patch"
+          test "$(git rev-parse HEAD)" = 8d5b24fd5a7373192d5fda69079330286545b1ef
+          test "$(git rev-parse HEAD^{tree})" = 585c74b4f550ec8c3292b6ae3aea963a8f0d72f4
+          test "$(git rev-parse HEAD^)" = bc51195f1f1fb4e68158667348e5cce4175062fc
+          git diff --exit-code
+          git diff --cached --exit-code
+          git reset --soft bc51195f1f1fb4e68158667348e5cce4175062fc
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
@@ -65,11 +51,11 @@ jobs:
           verify_blob optics_framework/config_usage.md 2ff1625eab00daf715ad1fdb8502e780616aba33
           verify_blob optics_framework/helper/live.py 1da89c8bab32b5e3fd57e915e3cd95a1dfdea679
           verify_blob tests/integration/test_playwright_journey.py fbac7c16cf2b2e23d92eaaf09fe4e1aa43199b9d
-          verify_blob tests/units/common/test_terminal_assertion_recording.py 73243825bfd967ada1f89d9f9b05c077b9699c09
+          verify_blob tests/units/common/test_terminal_assertion_recording.py 0c7300c4f9311f2815f7b5bad45f033224315984
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
-          test "$tree" = a63d535c33f63661359bcc8e02a688b58483938b
+          test "$tree" = 585c74b4f550ec8c3292b6ae3aea963a8f0d72f4
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
@@ -103,12 +89,12 @@ jobs:
         run: poetry run playwright install --with-deps "$OPTICS_TEST_PLAYWRIGHT_ENGINES"
       - name: Run tests
         run: poetry run pytest -c pytest.toml --no-cov -q --junitxml=validation-results.xml
-      - name: Require all 59 terminal assertion regressions
+      - name: Require all 61 terminal assertion regressions
         shell: bash
         run: |
           set -euo pipefail
           python - validation-results.xml <<'PY'
-          """Require every #329 v8 regression in a successful native pytest JUnit report."""
+          """Require all #329 v8 and OCR replay regressions in a successful native pytest JUnit report."""
           from collections import Counter
           from pathlib import Path
           import sys
@@ -188,6 +174,11 @@ jobs:
               'key=ENTER',
           ))
 
+          EXPECTED.update((UNIT, 'test_terminal_class_like_goal_replays_with_ocr_only' + '[' + case + ']') for case in (
+              'XCUITest passed',
+              'android.ready',
+          ))
+
           FAMILIES = {(cls, name.split('[', 1)[0]) for cls, name in EXPECTED}
 
 
@@ -196,7 +187,7 @@ jobs:
               suites = [root] if root.tag == 'testsuite' else list(root) if root.tag == 'testsuites' else []
               if not suites or any(suite.tag != 'testsuite' for suite in suites):
                   raise ValueError('Invalid JUnit suites')
-              if len(EXPECTED) != 59:
+              if len(EXPECTED) != 61:
                   raise ValueError('Internal manifest count mismatch')
               seen = Counter()
               for suite in suites:
@@ -256,43 +247,32 @@ jobs:
   pre-commit:
     if: >-
       github.repository == 'dumm5141-ui/optics-framework' &&
-      ((github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'validation/329-main-trigger-41fab52') ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/validation/329-main-trigger-41fab52'))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/validation/329-v8-ocr-ci'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: candidate
     steps:
-      - name: Retrieve pinned patch source
+      - name: Retrieve pinned combined candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 25c6dd1e9bd959da025a4e5137691839a70a6adc
-          path: patch-source
-          persist-credentials: false
-      - name: Retrieve pinned upstream base
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: mozarkai/optics-framework
-          ref: bc51195f1f1fb4e68158667348e5cce4175062fc
+          ref: 8d5b24fd5a7373192d5fda69079330286545b1ef
           path: candidate
           persist-credentials: false
           fetch-depth: 0
-      - name: Apply and verify exact staged candidate
+      - name: Verify and stage exact candidate
         id: stage
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
-          test "$(git -C ../patch-source rev-parse HEAD)" = 25c6dd1e9bd959da025a4e5137691839a70a6adc
-          patch="$RUNNER_TEMP/329-reconciled.patch"
-          git -C ../patch-source show HEAD:drafts/329-bc51195-reconciliation-v8.patch > "$patch"
-          test "$(git hash-object --no-filters "$patch")" = 267bff2ab3725cb4d484a512a9c0d4a257170e1e
-          git apply --cached --check "$patch"
-          git apply --cached "$patch"
+          test "$(git rev-parse HEAD)" = 8d5b24fd5a7373192d5fda69079330286545b1ef
+          test "$(git rev-parse HEAD^{tree})" = 585c74b4f550ec8c3292b6ae3aea963a8f0d72f4
+          test "$(git rev-parse HEAD^)" = bc51195f1f1fb4e68158667348e5cce4175062fc
+          git diff --exit-code
+          git diff --cached --exit-code
+          git reset --soft bc51195f1f1fb4e68158667348e5cce4175062fc
           verify_blob() {
             local file="$1" expected="$2"
             test "$(git ls-files --stage -- "$file")" = "$(printf '100644 %s 0\t%s' "$expected" "$file")"
@@ -305,11 +285,11 @@ jobs:
           verify_blob optics_framework/config_usage.md 2ff1625eab00daf715ad1fdb8502e780616aba33
           verify_blob optics_framework/helper/live.py 1da89c8bab32b5e3fd57e915e3cd95a1dfdea679
           verify_blob tests/integration/test_playwright_journey.py fbac7c16cf2b2e23d92eaaf09fe4e1aa43199b9d
-          verify_blob tests/units/common/test_terminal_assertion_recording.py 73243825bfd967ada1f89d9f9b05c077b9699c09
+          verify_blob tests/units/common/test_terminal_assertion_recording.py 0c7300c4f9311f2815f7b5bad45f033224315984
           expected_paths=$(printf '%s\n' CLAUDE.md optics_framework/common/agent_core.py optics_framework/common/config_handler.py optics_framework/common/nl_agent.py optics_framework/common/screen_snapshot.py optics_framework/config_usage.md optics_framework/helper/live.py tests/integration/test_playwright_journey.py tests/units/common/test_terminal_assertion_recording.py | LC_ALL=C sort)
           test "$(git diff --cached --name-only | LC_ALL=C sort)" = "$expected_paths"
           tree=$(git write-tree)
-          test "$tree" = a63d535c33f63661359bcc8e02a688b58483938b
+          test "$tree" = 585c74b4f550ec8c3292b6ae3aea963a8f0d72f4
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           printf 'Pinned candidate tree: %s\n' "$tree" >> "$GITHUB_STEP_SUMMARY"
           git config core.autocrlf false
