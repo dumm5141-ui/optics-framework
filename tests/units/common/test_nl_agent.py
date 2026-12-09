@@ -157,3 +157,28 @@ def test_unreadable_goal_is_not_recorded_as_an_assertion():
     assert result.status == "done_unverified"
     assert result.successful_steps == []
     assert "No final Assert Presence was recorded" in result.message
+
+
+@pytest.mark.parametrize("label", ["XCUITest passed", "android.ready"])
+def test_terminal_class_like_goal_replays_with_ocr_only(tmp_path, label):
+    from tests.units.fakes import Node, Phone, phone_keywords
+
+    result = _run_agent([_decision("done", label)], [label], assert_on_done=True)
+    assert result.status == "done"
+    assert result.successful_steps == [("assert_presence", [f"text={label}", "rule=all"])]
+
+    keyword, params = result.successful_steps[0]
+    module = {"check": [(keyword.replace("_", " ").title(), [*params, "timeout_str=0", "fail=false"])]}
+    phone = Phone([Node(label, (10, 20), ocr=True)])
+    keywords = phone_keywords(phone, tmp_path, ocr=True, modules=module)
+
+    # The same screen cannot satisfy the unprefixed class locator.
+    with pytest.raises(OpticsError) as failure:
+        keywords.verifier.assert_presence(label, "0")
+    assert failure.value.code == Code.E0201
+    assert keywords.flow_control.execute_module("check") == [True]
+
+    # Replay the identical recorded module against a screen without the goal.
+    changed = Phone([Node("Order pending", (10, 20), ocr=True)])
+    replay = phone_keywords(changed, tmp_path, ocr=True, modules=module)
+    assert replay.flow_control.execute_module("check") == [False]
