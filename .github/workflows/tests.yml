@@ -323,3 +323,5 @@ jobs:
           git diff --exit-code
           test "$(git write-tree)" = "$EXPECTED_TREE"
           test "$(git rev-parse HEAD)" = bc51195f1f1fb4e68158667348e5cce4175062fc
+
+# Re-trigger the authorized native validation; pinned candidate remains unchanged.
