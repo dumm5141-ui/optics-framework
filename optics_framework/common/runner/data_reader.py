@@ -4,20 +4,21 @@ import yaml
 import re
 import inspect
 from abc import ABC, abstractmethod
-from functools import lru_cache
-from typing import Iterable, Optional, Dict, Set, List, Tuple, cast
+from functools import lru_cache, partial
+from typing import Any, Callable, Iterable, Optional, Dict, Set, List, Tuple, cast
 from optics_framework.common.config_handler import load_project_yaml
 from optics_framework.common.error import Code, OpticsError
 from optics_framework.common.logging_config import internal_logger
 from optics_framework.common.models import (
     ApiData,
     ApiDefinition,
+    DeviceStep,
     ExpectedResultDefinition,
     PopupRule,
     parse_popup_rules,
 )
-from optics_framework.common.runner.step_params import readable_signature
-from optics_framework.common.utils import unescape_csv_value
+from optics_framework.common.runner.step_params import readable_signature, split_params_by_signature
+from optics_framework.common.utils import STORE_AS_PATTERN, unescape_csv_value
 
 
 # A quoted run is one token. Applied to the whole step, so a locator keeps the quotes inside
@@ -243,26 +244,13 @@ class DataReader(ABC):
 
     @abstractmethod
     def read_file(self, file_path: str) -> list | dict:
-        """
-        Read a file and return its contents as a list of dictionaries (CSV) or a dictionary (YAML).
-
-        :param file_path: Path to the file.
-        :type file_path: str
-        :return: A list of dictionaries (CSV) or a dictionary (YAML) representing the file contents.
-        :rtype: Union[list, dict]
-        """
+        """Read a file and return its contents as a list of dictionaries (CSV) or a dictionary (YAML)."""
         pass
 
     @abstractmethod
     def read_test_cases(self, file_path: str) -> dict:
-        """
-        Read a file containing test cases and return a dictionary mapping
+        """Read a file containing test cases and return a dictionary mapping
         each test case to its list of test steps.
-
-        :param file_path: Path to the file.
-        :type file_path: str
-        :return: A dictionary where keys are test case names and values are lists of test steps.
-        :rtype: dict
         """
         pass
 
@@ -270,39 +258,24 @@ class DataReader(ABC):
     def read_modules(
         self, file_path: str, module_names: Optional[Set[str]] = None
     ) -> dict:
-        """
-        Read a file containing module information and return a dictionary mapping
+        """Read a file containing module information and return a dictionary mapping
         module names to lists of tuples (module_step, params).
 
-        :param file_path: Path to the file.
-        :type file_path: str
-        :param module_names: Every module name in the project, for a reader that has to tell a
-            module reference from a keyword. A suite is split across files, so a name defined
-            in one file may be referenced from another.
-        :return: A dictionary where keys are module names and values are lists of (module_step, params) tuples.
-        :rtype: dict
+        ``module_names`` is every module name in the project, for readers that must tell
+        a module reference from a keyword when a suite is split across files.
         """
         pass
 
     def read_module_names(self, file_path: str) -> Set[str]:
         """The module names a file defines, so a caller can gather the project-wide set before
         any step is parsed. The names are the dictionary's keys, which no step parsing affects.
-
-        :param file_path: Path to the file.
-        :return: The module names defined in that file.
         """
         return set(self.read_modules(file_path))
 
     @abstractmethod
     def read_elements(self, file_path: Optional[str]) -> dict:
-        """
-        Read a file containing element information and return a dictionary mapping
+        """Read a file containing element information and return a dictionary mapping
         element names to their corresponding element IDs.
-
-        :param file_path: Path to the file, or None if elements are not provided.
-        :type file_path: Optional[str]
-        :return: A dictionary where keys are element names and values are element IDs.
-        :rtype: dict
         """
         pass
 
@@ -349,12 +322,66 @@ def named_entries(section: object) -> list[tuple[str, object]]:
     return [entry for item in items if isinstance(item, dict) for entry in item.items()]
 
 
-def yaml_steps(written: object) -> list[str]:
-    """A YAML test case's or module's steps, written as a list or as one string; empty items are dropped."""
-    items = [written] if isinstance(written, str) else written
-    if not isinstance(items, list):
+# The project sections a YAML file can hold, by the key's words in lower case.
+_YAML_SECTIONS = {"test cases": "test_cases", "testcases": "test_cases", "modules": "modules", "elements": "elements"}
+
+
+def yaml_section_name(key: object) -> Optional[str]:
+    """The section a YAML key names (``test_cases``, ``modules`` or ``elements``), or None.
+
+    Case is ignored and ``_`` or ``-`` reads as a space, so ``Test Cases``, ``test_cases``
+    and ``TEST-CASES`` all name the test cases. ``find_files`` sorts files with this and the
+    reader reads with it, so a file is never sorted by one key and read by another.
+    """
+    words = str(key).replace("_", " ").replace("-", " ").split()
+    return _YAML_SECTIONS.get(" ".join(words).casefold())
+
+
+def yaml_section(data: object, section: str) -> list[tuple[str, object]]:
+    """The (name, value) entries of one section of a YAML file, from every key that names it, in file order."""
+    if not isinstance(data, dict):
         return []
-    return [str(step).strip() for step in items if step is not None and str(step).strip()]
+    return [
+        entry
+        for key, value in data.items()
+        if yaml_section_name(key) == section
+        for entry in named_entries(value)
+    ]
+
+
+def yaml_items(written: object) -> list:
+    """What a YAML test case or module holds, written as a list or as one string."""
+    items = [written] if isinstance(written, str) else written
+    return [item for item in items if item is not None] if isinstance(items, list) else []
+
+
+_QUOTE_THE_STEP = "Put the whole step in quotes, for example - \"Assert Text ${total} Total: 5\"."
+
+
+def yaml_steps(written: object, where: str) -> list[str]:
+    """A YAML module's steps, written as a list or as one string; empty items are dropped.
+
+    A step that YAML read as a mapping or a list (an unquoted ``": "``, ``[`` or ``{``) is refused:
+    its text cannot be rebuilt, and running or dropping it would pass the module without that step.
+    """
+    if isinstance(written, dict):
+        raise OpticsError(
+            Code.E0503,
+            message=f"{where} is written as {written!r}, which YAML reads as a mapping, not as its steps.",
+            hint=_QUOTE_THE_STEP,
+        )
+    steps = []
+    for item in yaml_items(written):
+        if isinstance(item, (dict, list)):
+            shape = "mapping" if isinstance(item, dict) else "list"
+            raise OpticsError(
+                Code.E0503,
+                message=f"{where} has the step {item!r}, which YAML reads as a {shape}, not as one step.",
+                hint=_QUOTE_THE_STEP,
+            )
+        if step := str(item).strip():
+            steps.append(step)
+    return steps
 
 
 def modules_from_rows(rows: list) -> dict:
@@ -367,14 +394,63 @@ def modules_from_rows(rows: list) -> dict:
         if "module_step" not in row or not row["module_step"]:
             internal_logger.warning(f"Warning: Row missing 'module_step': {row}")
             continue
-        params = [
-            unescape_csv_value(str(row[key]).strip())
-            for key in row
-            if key is not None
-            if key.startswith("param_") and row[key] and str(row[key]).strip()
-        ]
-        modules.setdefault(row["module_name"].strip(), []).append((row["module_step"].strip(), params))
+        cells = [unescape_csv_value(str(row[key] or "").strip()) for key in row if key is not None and key.startswith("param_")]
+        step = row["module_step"].strip()
+        modules.setdefault(row["module_name"].strip(), []).append((step, _params_of_cells(step, cells)))
     return modules
+
+
+def _keyword_method(step: str) -> Optional[Callable]:
+    """The keyword a step names, as a session holds it, for reading its params; nothing for a module."""
+    from optics_framework.api.keywords import KEYWORD_SOURCES
+
+    slug = _keyword_slug(step)
+    method = next((getattr(cls, slug) for cls in KEYWORD_SOURCES if callable(getattr(cls, slug, None))), None)
+    return partial(method, None) if method else None
+
+
+def _params_of_cells(step: str, cells: List[str]) -> List[str]:
+    """A step's params from its ``param_n`` cells.
+
+    An empty cell gives its param no value, so the keyword's default applies, as it does to a cell
+    left off the end. The cells after it are written by name (``index=2``): dropping the empty cell
+    alone would move each of them one param to the left. Where a cell has no param of its own to
+    name, the empty cells are only dropped, as they always were: before the first value, in a step
+    that is not a keyword, and in a row with a cell past the keyword's last named param (``*args``).
+    """
+    filled = [cell for cell in cells if cell]
+    cells = cells[cells.index(filled[0]):] if filled else []
+    if cells[: len(filled)] == filled:
+        return filled
+    method = _keyword_method(step)
+    if method is None:
+        return filled
+    store_as = [cell for cell in cells if STORE_AS_PATTERN.match(cell)]
+    positional, named = split_params_by_signature(method, [cell for cell in cells if cell not in store_as])
+    names = [p.name for p in inspect.signature(method).parameters.values() if p.kind is p.POSITIONAL_OR_KEYWORD]
+    params = _place_cells(positional, names, named)
+    if params is None:
+        return filled
+    return params + [f"{key}={value}" for key, value in named.items()] + store_as
+
+
+def _place_cells(positional: List[str], names: List[str], named: Dict[str, str]) -> Optional[List[str]]:
+    """The positional cells, each written by name once an empty cell came before it; ``None`` when a cell has no param."""
+    params: List[str] = []
+    place, after_empty = 0, False
+    for cell in positional:
+        if not cell:
+            after_empty = True
+            place += 1
+            continue
+        # A param the row also writes by name is that cell's, so this one takes the next.
+        while after_empty and names[place:] and names[place] in named:
+            place += 1
+        if place >= len(names):
+            return None
+        params.append(f"{names[place]}={cell}" if after_empty else cell)
+        place += 1
+    return params
 
 
 def elements_from_rows(rows: list) -> dict:
@@ -386,48 +462,31 @@ class CSVDataReader(DataReader):
     """Concrete implementation of DataReader for CSV files."""
 
     def read_file(self, file_path: str) -> list:
-        """
-        Read a CSV file and return its contents as a list of dictionaries.
-
-        :param file_path: Path to the CSV file.
-        :type file_path: str
-        :return: A list of dictionaries representing the CSV rows.
-        :rtype: list
-        """
+        """Read a CSV file and return its contents as a list of dictionaries."""
         with open(file_path, "r", encoding="utf-8-sig") as f:
             return csv_rows(f)
 
     def read_test_cases(self, file_path: str) -> dict:
-        """
-        Read a CSV file containing test cases and return a dictionary mapping
+        """Read a CSV file containing test cases and return a dictionary mapping
         each test case to its list of test steps.
-
-        :param file_path: Path to the test_cases CSV file.
-        :type file_path: str
-        :return: A dictionary where keys are test case names and values are lists of test steps.
-        :rtype: dict
         """
         test_cases: dict = {}
         for row in self.read_file(file_path):
             test_case = row.get("test_case", "").strip()
             steps = test_steps(row)
             if test_case and steps:
-                test_cases.setdefault(test_case, []).extend(steps)
+                device = row.get("device", "").strip()
+                test_cases.setdefault(test_case, []).extend(DeviceStep(step, device) if device else step for step in steps)
         return test_cases
 
     def read_modules(
         self, file_path: str, module_names: Optional[Set[str]] = None
     ) -> dict:
-        """
-        Read a CSV file containing module information and return a dictionary mapping
+        """Read a CSV file containing module information and return a dictionary mapping
         module names to lists of tuples (module_step, params).
 
-        :param file_path: Path to the modules CSV file.
-        :type file_path: str
-        :param module_names: Unused — a CSV keeps each param in its own column, so the keyword
-            name never has to be told from a module reference.
-        :return: A dictionary where keys are module names and values are lists of (module_step, params) tuples.
-        :rtype: dict
+        ``module_names`` is unused because a CSV keeps each param in its own column, so
+        the keyword name never has to be told from a module reference.
         """
         return modules_from_rows(self.read_file(file_path))
 
@@ -441,14 +500,8 @@ class CSVDataReader(DataReader):
         }
 
     def read_elements(self, file_path: Optional[str]) -> dict:
-        """
-        Read a CSV file containing element information and return a dictionary mapping
+        """Read a CSV file containing element information and return a dictionary mapping
         element names to a list of their corresponding element IDs (for fallback support).
-
-        :param file_path: Path to the elements CSV file, or None if not provided.
-        :type file_path: Optional[str]
-        :return: A dictionary where keys are element names and values are lists of element IDs.
-        :rtype: Dict[str, List[str]]
         """
         if not file_path:
             return {}
@@ -474,18 +527,29 @@ class CSVDataReader(DataReader):
         return result
 
 
+def _test_case_step(step: Any, where: str) -> str:
+    """A YAML test case step: a module name, or one ``module: device`` pair."""
+    if not isinstance(step, (dict, list)):
+        return str(step).strip()
+    if isinstance(step, dict) and len(step) == 1:
+        module, device = next(iter(step.items()))
+        if isinstance(module, str) and module.strip():
+            if isinstance(device, str) and device.strip():
+                return DeviceStep(module.strip(), device.strip())
+            if isinstance(device, int) and not isinstance(device, bool):
+                raise OpticsError(
+                    Code.E0503,
+                    message=f"{where} has the step {step!r}: put the device in quotes, or YAML does not read it as text.",
+                )
+    raise OpticsError(
+        Code.E0503, message=f"{where} has the step {step!r}, which is not a module name or one 'module: device' pair.")
+
+
 class YAMLDataReader(DataReader):
     """Concrete implementation of DataReader for YAML files."""
 
     def read_file(self, file_path: str) -> dict:
-        """
-        Read a YAML file and return its contents as a dictionary.
-
-        :param file_path: Path to the YAML file.
-        :type file_path: str
-        :return: A dictionary representing the YAML content.
-        :rtype: dict
-        """
+        """Read a YAML file and return its contents as a dictionary."""
         try:
             return load_project_yaml(file_path) or {}
         except yaml.YAMLError as e:
@@ -493,90 +557,75 @@ class YAMLDataReader(DataReader):
             return {}
 
     def read_test_cases(self, file_path: str) -> dict:
-        """
-        Read a YAML file containing test cases and return a dictionary mapping
+        """Read a YAML file containing test cases and return a dictionary mapping
         each test case to its list of test steps.
-
-        :param file_path: Path to the YAML file.
-        :type file_path: str
-        :return: A dictionary where keys are test case names and values are lists of test steps.
-        :rtype: dict
         """
         test_cases = {}
-        for name, written in named_entries(self.read_file(file_path).get("Test Cases")):
-            name, steps = str(name).strip(), yaml_steps(written)
+        for name, written in yaml_section(self.read_file(file_path), "test_cases"):
+            name = str(name).strip()
+            named = (_test_case_step(step, f"{file_path}: test case '{name}'") for step in yaml_items(written))
+            steps = [step for step in named if step]
             if name and steps:
                 test_cases[name] = steps
         return test_cases
 
     def _process_module_steps(
-        self, steps: List[str], module_names: Optional[Set[str]] = None
+        self, steps: List[str], module_names: Optional[Set[str]] = None, *, where: str
     ) -> List[Tuple[str, List[str]]]:
-        """
-        Process a list of module steps into a list of (keyword, params) tuples.
-
-        :param steps: List of step strings.
-        :param module_names: Names defined in the same file, passed through to the step parser.
-        :return: List of (keyword, params) tuples.
-        """
+        """Process a list of module steps into a list of (keyword, params) tuples."""
         module_steps = []
         for step in steps:
             keyword, params = parse_module_step(step, module_names)
-            if keyword:
-                module_steps.append((keyword, params))
+            if not keyword:
+                raise OpticsError(
+                    Code.E0503,
+                    message=f"{where} has the step {step!r}, which names no keyword or module before its first ${{...}}.",
+                    hint="Start the step with its keyword, for example - Evaluate ${total} 1 + 1.",
+                )
+            module_steps.append((keyword, params))
         return module_steps
 
     def read_modules(
         self, file_path: str, module_names: Optional[Set[str]] = None
     ) -> Dict[str, List[Tuple[str, List[str]]]]:
-        """
-        Read a YAML file containing module information and return a dictionary mapping
+        """Read a YAML file containing module information and return a dictionary mapping
         module names to lists of tuples (module_step, params).
 
-        :param file_path: Path to the YAML file.
-        :type file_path: str
-        :param module_names: Every module name in the project. Without it only this file's own
-            names are known, and a step referencing a keyword-shaped module defined in another
-            file — ``Sleep Well`` — would be read as the keyword ``Sleep``.
-        :return: A dictionary where keys are module names and values are lists of (module_step, params) tuples.
-        :rtype: dict
+        ``module_names`` should hold every module name in the project; without it only
+        this file's own names are known, and a step referencing a keyword-shaped module
+        defined in another file (e.g., ``Sleep Well``) would be read as the keyword
+        ``Sleep``.
         """
-        entries = named_entries(self.read_file(file_path).get("Modules"))
+        entries = yaml_section(self.read_file(file_path), "modules")
         # This file's own names as well, gathered before any step is parsed: a step may
         # reference a module defined below it.
         known_modules = set(module_names or ()) | {str(name).strip() for name, _ in entries if str(name).strip()}
         modules = {}
         for name, written in entries:
-            name, steps = str(name).strip(), yaml_steps(written)
+            name = str(name).strip()
+            where = f"{file_path}: module '{name}'"
+            steps = yaml_steps(written, where)
             if not name or not steps:
                 internal_logger.warning(f"Warning: Module '{name}' is empty or invalid")
                 continue
-            modules[name] = self._process_module_steps(steps, known_modules)
+            modules[name] = self._process_module_steps(steps, known_modules, where=where)
         return modules
 
     def read_module_names(self, file_path: str) -> Set[str]:
         """Read only the module keys, so the project-wide names pass does not parse, and
         warn about, every step that the parse pass reads again."""
-        entries = named_entries(self.read_file(file_path).get("Modules"))
+        entries = yaml_section(self.read_file(file_path), "modules")
         return {str(name).strip() for name, _ in entries if str(name).strip()}
 
     def read_elements(self, file_path: Optional[str]) -> dict:
-        """
-        Read a YAML file containing element information and return a dictionary mapping
+        """Read a YAML file containing element information and return a dictionary mapping
         element names to a list of their corresponding element IDs (for fallback support).
-
-        :param file_path: Path to the YAML file, or None if not provided.
-        :type file_path: Optional[str]
-        :return: A dictionary where keys are element names and values are lists of element IDs.
-        :rtype: Dict[str, List[str]]
         """
         if not file_path:
             return {}
-        data = self.read_file(file_path)
         elements = {}
-        elements_data = data.get("Elements", {})
-        for name, value in elements_data.items():
-            name = name.strip()
+        for name, value in yaml_section(self.read_file(file_path), "elements"):
+            name = str(name).strip()
             # Support both single value and list of values for fallback
             if isinstance(value, list):
                 values = [str(v).strip() for v in value if str(v).strip()]
@@ -589,16 +638,7 @@ class YAMLDataReader(DataReader):
         return elements
 
     def read_api_data(self, file_path: str, existing_api_data: Optional[ApiData] = None) -> ApiData:
-        """
-        Reads a YAML file containing API definitions and merges it with existing ApiData.
-
-        :param file_path: Path to the YAML file.
-        :type file_path: str
-        :param existing_api_data: Optional existing ApiData object to merge into.
-        :type existing_api_data: Optional[ApiData]
-        :return: An ApiData object representing the merged API definitions.
-        :rtype: ApiData
-        """
+        """Reads a YAML file containing API definitions and merges it with existing ApiData."""
         data = self.read_file(file_path)
         api_data_content = data.get("api", data)
         try:
@@ -663,14 +703,7 @@ class YAMLDataReader(DataReader):
 
 
 def merge_dicts(dict1: Dict, dict2: Dict, data_type: str) -> Dict:
-    """
-    Merge two dictionaries, logging warnings for duplicate keys.
-
-    :param dict1: First dictionary.
-    :param dict2: Second dictionary.
-    :param data_type: Type of data (e.g., 'test_cases', 'modules', 'elements') for logging.
-    :return: Merged dictionary.
-    """
+    """Merge two dictionaries, logging warnings tagged with ``data_type`` (e.g., ``'test_cases'``, ``'modules'``, ``'elements'``) for duplicate keys."""
     merged = dict1.copy()
     for key, value in dict2.items():
         if key in merged:

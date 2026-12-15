@@ -1,3 +1,4 @@
+import json
 import logging
 import queue
 import time
@@ -10,20 +11,12 @@ from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from rich.console import Console
 from rich.logging import RichHandler
-from pydantic import BaseModel
-from typing import Any, Optional, Tuple
+from typing import Any
 from pathlib import Path
 
 SENSITIVE_PREFIX = "@:"
 # Stops at quotes and tags so masked page source stays well-formed; a registered value is replaced whole first.
 _INLINE_SECRET = re.compile(re.escape(SENSITIVE_PREFIX) + r"[^\s'\"<>]+")
-
-
-class LoggingConfig(BaseModel):
-    log_level: str = "INFO"
-    log_path: Optional[str] = None
-    file_log: bool = False
-    execution_output_path: Optional[str] = None
 
 
 class LoggingManager:
@@ -76,17 +69,6 @@ class LoggingManager:
         safe_stop(self.internal_listener, "internal_listener")
         self.internal_listener = None
 
-    def shutdown_logging(self):
-        try:
-            self.disable_logger()
-            self.stop_listeners()
-            self.internal_logger.debug("Logging shutdown completed")
-        except Exception as e:
-            self.internal_logger.exception(f"Shutdown error: {e}")
-
-    def disable_logger(self):
-        logging.getLogger().disabled = True
-
     def get_internal_logger(self):
         return self.internal_logger
 
@@ -106,7 +88,6 @@ class LoggingManager:
             "%(message)s", datefmt="%H:%M:%S"))
         self.internal_logger.addHandler(self.internal_console_handler)
         self.internal_listener = None
-        self.junit_handler = None
 
 SECRET_NAME_WORDS = frozenset({"pass", "password", "passwd", "passcode", "pwd", "pin", "otp", "secret", "token", "key", "apikey", "auth", "authorization", "bearer", "credential"})
 # Shorter values, like otp_length=6, would mask digits all over the log.
@@ -143,6 +124,11 @@ def use_secrets(secrets: set[str]) -> None:
     _active_secrets.set(secrets)
 
 
+def session_secrets() -> frozenset[str]:
+    """A detached copy of the active context's values for masking on another thread."""
+    return frozenset(_active_secrets.get() or ())
+
+
 def _is_secret(name: str | None, text: str) -> bool:
     return is_secret_name(name) and len(text) >= MIN_SECRET_LENGTH
 
@@ -177,6 +163,12 @@ def register_config_secret(name: str, value: str) -> None:
             _reorder()
 
 
+def secret_of(name: str, value: str) -> str | None:
+    """The text to mask for a named value: a ``@:``-marked value without its mark, or the value of a secret name."""
+    bare = value.removeprefix(SENSITIVE_PREFIX)
+    return bare if (bare != value or is_secret_name(name)) and len(bare) >= MIN_SECRET_LENGTH else None
+
+
 def register_marked_secret(value: Any) -> None:
     """Mask a ``@:``-marked value whole in later logs: the session's, else the most recent few of this process."""
     if not (isinstance(value, str) and value.startswith(SENSITIVE_PREFIX)):
@@ -205,19 +197,89 @@ def _reorder() -> None:
 
 
 def is_secret_value(text: str) -> bool:
-    """Whether ``text`` is marked secret inline (``@:``) or is a value registered as a secret."""
-    return text.startswith(SENSITIVE_PREFIX) or text in (_active_secrets.get() or ())
+    """Whether ``text`` is marked secret inline (``@:``) or is a value registered as a secret: the session's, or one
+    this process masks everywhere, such as a value typed into a password field."""
+    return (
+        text.startswith(SENSITIVE_PREFIX)
+        or text in (_active_secrets.get() or ())
+        or text in _config_secrets
+        or text in _unscoped_secrets
+    )
 
 
-def mask_secrets(text: str, extra: Collection[str] = ()) -> str:
+def mask_secrets(text: str, extra: Collection[str] = (), mask: str = "****") -> str:
+    """``text`` with each known secret, URL password, secret-named query value and ``@:`` value written as ``mask``."""
     known = {*(_active_secrets.get() or ()), *filter(None, extra)}
     ordered = sorted({*known, *_process_order}, key=len, reverse=True) if known else _process_order
-    for secret in ordered:
-        text = text.replace(secret, "****")
-    text = _URL_PASSWORD.sub(r"\1****@", text)
-    text = _QUERY_PARAM.sub(_mask_secret_param, text)
+    # Report fields such as a stored response can already be JSON strings, and a logged list or dict holds each
+    # text as Python writes it.
+    if "\\" in text:
+        forms = {
+            *ordered,
+            *(json.dumps(secret, ensure_ascii=ascii_only)[1:-1] for secret in ordered for ascii_only in (True, False)),
+            *(repr(secret)[1:-1] for secret in ordered),
+        }
+        text = _masked_spans(text, [(at, at + len(form)) for form in forms if form for at in _occurrences(text, form)], mask)
+    else:
+        for secret in ordered:
+            text = text.replace(secret, mask)
+    text = _URL_PASSWORD.sub(lambda found: f"{found.group(1)}{mask}@", text)
+    text = _QUERY_PARAM.sub(lambda param: _masked_query_value(param, mask), text)
     # A marked value logged before its keyword registers it, or in a process that never does.
-    return _INLINE_SECRET.sub(f"{SENSITIVE_PREFIX}****", text)
+    return _INLINE_SECRET.sub(lambda _marked: f"{SENSITIVE_PREFIX}{mask}", text)
+
+
+def mask_log_secrets(text: str, cut: bool = False) -> str:
+    """``text``, a log line, with every known secret masked, both as typed and as JSON writes it inside a string
+    (``pa\\"ss`` for ``pa"ss``), since a browser console log sends its arguments as JSON.
+
+    The spans are found in ``text`` as it is and merged before any is replaced, so a secret that overlaps another is
+    masked whole. With ``cut``, ``text`` was cut from a longer line, and an end that is how a known secret starts is
+    masked too: the cut may have run through that secret, which leaves a prefix no exact match finds. Even a short
+    such end is masked, since one character of a password is still one.
+    """
+    forms = {form for secret in {*(_active_secrets.get() or ()), *_process_order} if secret for form in _written_forms(secret)}
+    spans = [(start, start + len(form)) for form in forms for start in _occurrences(text, form)]
+    end = max((_cut_prefix(text, form) for form in forms), default=0) if cut else 0
+    if end:
+        spans.append((len(text) - end, len(text)))
+    return mask_secrets(_masked_spans(text, spans, "****"))
+
+
+def _masked_spans(text: str, spans: list[tuple[int, int]], mask: str) -> str:
+    """``text`` with each span written as ``mask``, overlapping spans merged first, so no match cuts into another."""
+    masked, at = [], 0
+    for start, stop in sorted(spans):
+        if start > at or not masked:
+            masked += [text[at:start], mask]
+        at = max(at, stop)
+    return "".join([*masked, text[at:]])
+
+
+def _written_forms(secret: str) -> set[str]:
+    """``secret`` as typed, and as a JSON string holds it, with and without its non-ASCII and ``<`` escaped.
+
+    A log that keeps each line of output as a record of its own never holds a multi-line secret whole, so each of
+    its lines that is long enough to be a secret is a form too.
+    """
+    escaped = json.dumps(secret, ensure_ascii=False)[1:-1]
+    forms = {secret, escaped, json.dumps(secret)[1:-1], escaped.replace("<", "\\u003C")}
+    lines = secret.splitlines()
+    if len(lines) > 1:
+        forms |= {form for line in lines if len(line.strip()) >= MIN_SECRET_LENGTH for form in _written_forms(line)}
+    return forms
+
+
+def _occurrences(text: str, form: str):
+    start = text.find(form)
+    while start != -1:
+        yield start
+        start = text.find(form, start + 1)
+
+
+def _cut_prefix(text: str, secret: str) -> int:
+    """The length of the longest start of ``secret``, shorter than all of it, that ``text`` ends with."""
+    return next((n for n in range(min(len(secret) - 1, len(text)), 0, -1) if text.endswith(secret[:n])), 0)
 
 
 def escape_control(text: str) -> str:
@@ -236,8 +298,8 @@ def mask_secret_values(value: Any) -> Any:
     return value
 
 
-def _mask_secret_param(param: re.Match[str]) -> str:
-    return f"{param.group(1)}****" if is_secret_name(param.group(2)) else param.group(0)
+def _masked_query_value(param: re.Match[str], mask: str) -> str:
+    return f"{param.group(1)}{mask}" if is_secret_name(param.group(2)) else param.group(0)
 
 
 _held_records: ContextVar[list | None] = ContextVar("_held_records", default=None)
@@ -298,19 +360,9 @@ internal_logger = logging_manager.get_internal_logger()
 execution_logger = logging_manager.get_execution_logger()
 
 
-# SessionLoggerAdapter
-class SessionLoggerAdapter(logging.LoggerAdapter):
-    def process(self, msg, kwargs):
-        extra = self.extra if isinstance(self.extra, dict) else {}
-        session_id = extra.get("session_id", "unknown")
-        kwargs.setdefault("extra", {})
-        kwargs["extra"]["session_id"] = session_id
-        return msg, kwargs
-
 class LogCaptureBuffer(logging.Handler):
-    """
-    Custom log handler to capture logs emitted during keyword execution.
-    """
+    """Custom log handler to capture logs emitted during keyword execution."""
+
     def __init__(self):
         super().__init__()
         self.records = []
@@ -325,28 +377,6 @@ class LogCaptureBuffer(logging.Handler):
         return self.records
 
 
-# LoggerContext
-class LoggerContext:
-    def __init__(self, session_id: str):
-        self.session_id = session_id
-        self.original_execution_logger = execution_logger
-        self.original_internal_logger = internal_logger
-
-    def __enter__(self) -> Tuple[logging.LoggerAdapter, logging.LoggerAdapter]:
-        session_execution_logger = SessionLoggerAdapter(
-            self.original_execution_logger, {"session_id": self.session_id})
-        session_internal_logger = SessionLoggerAdapter(
-            self.original_internal_logger, {"session_id": self.session_id})
-        return session_execution_logger, session_internal_logger
-
-    def __exit__(self, exc_type, exc_value, traceback):
-        """
-        No-op implementation of the __exit__ method.
-        This method is required to complete the context management protocol,
-        but no cleanup actions are needed for this context manager.
-        """
-        pass
-
 def create_file_handler(path, log_level, formatter=None, use_sensitive=False):
     handler = RotatingFileHandler(
         path, maxBytes=10 * 1024 * 1024, backupCount=10)
@@ -357,6 +387,7 @@ def create_file_handler(path, log_level, formatter=None, use_sensitive=False):
     handler.setLevel(log_level)
     return handler
 
+
 LOG_FORMATTER = TextLogFormatter(
     "%(levelname)s | %(asctime)s | %(name)s:%(funcName)s:%(lineno)d | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
@@ -364,9 +395,7 @@ LOG_FORMATTER = TextLogFormatter(
 
 
 def initialize_handlers(config):
-    """
-    Initialize logging handlers. Accepts either a full Config or a LoggingConfig.
-    """
+    """Initialize logging handlers from ``config``."""
     logging_manager.initialize_handlers(config)
 
 def shutdown_logging():
@@ -448,12 +477,16 @@ def reconfigure_logging(config):
 
 
 def quiet_console_logs():
-    """
-    Raise the console handlers to WARNING so teardown records can no longer
-    reach the terminal once the result printer has rendered its final summary.
-    File handlers keep their configured levels and still record everything.
-    """
+    """Raise console handler to WARNING so teardown records stay off the terminal after the final summary."""
     logging_manager.internal_console_handler.setLevel(logging.WARNING)
+
+
+def silence_console_logs():
+    """Write no log record to the terminal; file handlers still get every record.
+
+    A device of a pool run uses this: several processes share one terminal, and the pool's own view shows their runs."""
+    logging_manager.internal_logger.removeHandler(logging_manager.internal_console_handler)
+    logging_manager.execution_logger.addHandler(logging.NullHandler())
 
 
 def decouple_console_logs():
@@ -487,14 +520,10 @@ def console_logs_to_stderr():
 
 
 def restore_console_logs():
-    """
-    Restore console handler levels (used when a new live render starts so
-    mid-run records are visible on the console again).
-    """
+    """Restore console handler level when a new live render starts."""
     logging_manager.internal_console_handler.setLevel(internal_logger.level)
 
 
-__all__ = ["internal_logger","execution_logger",
+__all__ = ["internal_logger", "execution_logger",
            "reconfigure_logging", "quiet_console_logs", "restore_console_logs", "console_logs_to_stderr",
-           "decouple_console_logs", "drain_console_logs",
-           "LoggerContext", "SessionLoggerAdapter"]
+           "decouple_console_logs", "drain_console_logs"]
